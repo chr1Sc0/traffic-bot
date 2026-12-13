@@ -49,6 +49,10 @@ Run `npm audit` to check the locked dependencies against current security adviso
 Puppeteer 25 removes the vulnerable `extract-zip`, FTP proxy, and `js-yaml` dependency chains.
 The Chokidar 4 override removes the unpatched `braces` parser from Forever's watcher;
 directory watching is supported, but glob patterns in watch paths are no longer supported.
+The Glob 14 override fixes GHSA-c6wh-w8c3-cv3g. Legacy Rimraf callers still
+support existing literal directories (including temporary browser profiles), but
+wildcard deletion through their old callback API is no longer supported.
+The ws 8.23.2 override fixes GHSA-37g9-w4hg-h9qr (unbounded automatic pong responses).
 
 ## Known errors
 
