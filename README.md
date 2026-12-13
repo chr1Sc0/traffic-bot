@@ -41,14 +41,60 @@ and adapt these settings according to your needs in the config.json file:
 "stealth": true      # Run stealth mode plugin to mask bots
 ```
 
-Finally run `npm start` and let it work
+Finally run `npm start`. It runs in the foreground, visits the URL list once, and exits.
+Use Ctrl+C to stop; `SIGTERM` is also supported. Forever and `npm stop` are no longer used.
+
+## Repetition and failure handling
+
+Each iteration visits every URL sequentially. One browser is shared across all
+iterations, so cookies and session state persist until the run ends. Configure
+these settings at the top level of `config.json`:
+
+```json
+{
+  "iterations": 1,
+  "intervalMs": 0,
+  "continueOnError": false,
+  "shutdownTimeoutMs": 5000
+}
+```
+
+- `iterations`: number of complete passes. `1` is the default; `0` repeats until stopped.
+- `intervalMs`: delay between passes, measured after the previous pass finishes.
+  There is no delay after the final pass. This does not impose an HTTP request rate.
+- `continueOnError`: by default, a failed visit stops the run. Set this to `true`
+  to report the failure and continue with the remaining URLs and passes. Failed
+  visits are not retried automatically. Cleanup failures always stop the run.
+- `shutdownTimeoutMs`: deadline for each page/browser close operation. If browser
+  close exceeds the deadline, the bot attempts to kill its own browser process
+  and reports a cleanup error. The default is 5000 ms.
+
+Command-line options override the corresponding repetition settings:
+
+```console
+npm start -- --iterations 3 --interval-ms 2000
+npm start -- --iterations 0 --interval-ms 10000 --continue-on-error
+npm start -- --help
+```
+
+The bot closes each page after a visit and the browser after the run. On interruption,
+new visits stop, dwell/interval timers are cancelled, and browser close interrupts
+active navigation. If interrupted during browser launch, cleanup runs once launch
+settles (subject to Puppeteer's launch timeout).
+
+Exit codes are `0` for success, `1` for failures (including when continuing after
+visit errors), `130` for Ctrl+C, and `143` for `SIGTERM`. Failures are printed even
+when `logging` is `false`; the CLI always prints a summary for a completed or
+interrupted run. An interrupted pass is not counted as a completed iteration.
+
+Run `npm test` for local lifecycle, repetition, cleanup, and CLI checks. These tests
+use fake browsers and do not send traffic to external targets.
 
 ## Dependency security
 
 Run `npm audit` to check the locked dependencies against current security advisories.
 Puppeteer 25 removes the vulnerable `extract-zip`, FTP proxy, and `js-yaml` dependency chains.
-The Chokidar 4 override removes the unpatched `braces` parser from Forever's watcher;
-directory watching is supported, but glob patterns in watch paths are no longer supported.
+Removing Forever eliminates its legacy watcher and configuration dependency chains.
 The Glob 14 override fixes GHSA-c6wh-w8c3-cv3g. Legacy Rimraf callers still
 support existing literal directories (including temporary browser profiles), but
 wildcard deletion through their old callback API is no longer supported.
@@ -70,7 +116,7 @@ Once you have Chromium installed you will need to tell the bot where is it. You 
 which chromium-browser
 ```
 
-Once you've got Chromium's path (by default it's /usr/bin/chromium-browser), you need to add it in the headless section behind browserOptions on the file data.json. It looks like this:
+Once you've got Chromium's path (by default it's /usr/bin/chromium-browser), you need to add it in the headless section behind browserOptions in `config.json`. It looks like this:
 
 ```json
 {
@@ -78,7 +124,7 @@ Once you've got Chromium's path (by default it's /usr/bin/chromium-browser), you
     "headless": {
       "headless": true,
       "defaultViewport": null,
-      "executablePath": "/usr/bin/chromium-browser" // path
+      "executablePath": "/usr/bin/chromium-browser"
     },
     "debug": {
       "headless": false,

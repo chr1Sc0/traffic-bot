@@ -9,8 +9,8 @@
     "node": ">=22.12.0"
   },
   "scripts": {
-    "start": "NODE_NO_WARNINGS=1 forever start --minUptime 1000 --spinSleepTime 500 index.js",
-    "stop": "forever stop index.js"
+    "start": "node index.js",
+    "test": "node --test"
   },
   "repository": {
     "type": "git",
@@ -25,16 +25,11 @@
   },
   "homepage": "https://github.com/chr1Sc0/traffic-bot7#readme",
   "dependencies": {
-    "forever": "4.0.3",
     "puppeteer": "25.13.0",
     "puppeteer-extra": "3.3.6",
     "puppeteer-extra-plugin-stealth": "^2.11.2"
   },
   "overrides": {
-    "minimist": "^1.2.6",
-    "chokidar": "^4.0.3",
-    "micromatch": "^4.0.8",
-    "nconf": "^0.12.0",
     "glob": "^14.0.9",
     "ws": "^8.23.2"
   }

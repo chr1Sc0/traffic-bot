@@ -1,4 +1,8 @@
 {
+    "iterations": 1,
+    "intervalMs": 0,
+    "continueOnError": false,
+    "shutdownTimeoutMs": 5000,
     "logging": false,
     "debug": true,
     "waitTime": 500,

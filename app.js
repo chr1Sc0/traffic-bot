@@ -1,75 +1,166 @@
-const puppeteer = require('puppeteer-extra');
-const StealthPlugin = require('puppeteer-extra-plugin-stealth')
-const data = require('./data.json')
-const config = require('./config.json')
+// Scope: generate browser traffic only for authorized labs and consented PoCs.
+const { setTimeout: sleep } = require('node:timers/promises');
 
-// sleep function
-const sleep = async msec => new Promise(resolve => setTimeout(resolve, msec))
+async function launchBrowser(options, stealth) {
+  // Each run gets its own plugin registry, so repeated runs do not accumulate plugins.
+  const { addExtra } = require('puppeteer-extra');
+  const puppeteer = addExtra(require('puppeteer'));
+  if (stealth) puppeteer.use(require('puppeteer-extra-plugin-stealth')());
+  return puppeteer.launch(options);
+}
 
-module.exports = class Bot {
+function combineErrors(primary, cleanup) {
+  return primary
+    ? new AggregateError([primary, cleanup], `${primary.message}; cleanup failed: ${cleanup.message}`)
+    : cleanup;
+}
 
-  async run() {
-    // Load Stealth Plugin setting from config file
-    if (config.stealth) puppeteer.use(StealthPlugin());
-
-    //launch puppeteer, do everything in .then() handler
-    if (config.logging) console.log('Puppeteer starting');
-    puppeteer.launch(config.debug ? config.browserOptions.debug : config.browserOptions.headless)
-      .then(async function (browser) {
-
-        //create a load_page function that returns a promise which resolves when page is ready
-        async function load_page(url) {
-          return new Promise(async function (resolve, reject) {
-            // Stealth plugin needs to be opened in a new page 
-            const page = await browser.newPage();
-            if (config.logging) console.log(`Opening url ${url}`);
-
-            //wait for the promise to resolve after networkidle2 fires
-            await Promise.all([
-              page.goto(url, {
-                "waitUntil": ["load", "networkidle2"]
-              }),
-            ]);
-            if (config.logging) console.log('Page loaded');
-
-            //Scroll to the bottom of the page for GA to fire
-            let prevHeight = -1;
-            let maxScrolls = 100;
-            let scrollCount = 0;
-
-            while (scrollCount < maxScrolls) {
-              // Scroll to the bottom of the page
-              await page.evaluate('window.scrollTo(0, document.body.scrollHeight)');
-              // Wait for page load
-              //await page.waitForTimeout(1000);
-              // Calculate new scroll height and compare
-              let newHeight = await page.evaluate('document.body.scrollHeight');
-              if (newHeight == prevHeight) {
-                break;
-              }
-              prevHeight = newHeight;
-              scrollCount += 1;
-            }
-
-            //extra sleep to allow mPulse beacons to fire
-            await sleep(config.waitTime);
-            await page.close();
-            if (config.logging) console.log('Page closed');
-            resolve();
-          })
-        }
-
-        //step through the list of urls, calling the above load_page()
-        async function stepThru() {
-          if (Array.isArray(data.urls))
-            for (var i = 0; i < data.urls.length; i++) {
-              await load_page(data.urls[i]);
-            }
-          await browser.close();
-          if (config.logging) console.log('Browser closed');
-        }
-
-        await stepThru();
-      })
+class CleanupError extends Error {
+  constructor(cause) {
+    super(cause.message, { cause });
+    this.name = 'CleanupError';
   }
 }
+
+async function closeResource(resource, label, timeoutMs) {
+  let timer;
+  try {
+    await Promise.race([
+      resource.close(),
+      new Promise((resolve, reject) => {
+        timer = setTimeout(() => {
+          reject(new Error(`${label} cleanup exceeded ${timeoutMs} ms`));
+        }, timeoutMs);
+      })
+    ]);
+  } catch (error) {
+    // Kill only this run's browser if close stalls or fails; pages have no process.
+    try {
+      resource.process?.()?.kill('SIGKILL');
+    } catch (killError) {
+      throw combineErrors(error, killError);
+    }
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+module.exports = class Bot {
+  constructor({ config = require('./config.json'), urls = require('./data.json').urls,
+    launch = launchBrowser, logger = console } = {}) {
+    this.config = config;
+    this.urls = urls;
+    this.launch = launch;
+    this.logger = logger;
+  }
+
+  async visit(browser, url, signal) {
+    let page;
+    let failure;
+    try {
+      signal?.throwIfAborted();
+      page = await browser.newPage();
+      signal?.throwIfAborted();
+      if (this.config.logging) this.logger.log(`Opening URL ${url}`);
+      await page.goto(url, { waitUntil: ['load', 'networkidle2'] });
+
+      // Preserve the existing scroll behavior used to trigger page analytics.
+      let previousHeight = -1;
+      for (let count = 0; count < 100; count++) {
+        signal?.throwIfAborted();
+        await page.evaluate('window.scrollTo(0, document.body.scrollHeight)');
+        const height = await page.evaluate('document.body.scrollHeight');
+        if (height === previousHeight) break;
+        previousHeight = height;
+      }
+      await sleep(this.config.waitTime ?? 500, undefined, { signal });
+    } catch (error) {
+      failure = error;
+    } finally {
+      if (page) {
+        try {
+          await closeResource(page, 'Page', this.config.shutdownTimeoutMs ?? 5000);
+        } catch (error) {
+          // Closing the browser on interruption can already have closed this page.
+          if (!signal?.aborted) failure = new CleanupError(combineErrors(failure, error));
+        }
+      }
+    }
+    if (failure) throw failure;
+  }
+
+  async run({ signal } = {}) {
+    const { iterations = 1, intervalMs = 0, continueOnError = false,
+      shutdownTimeoutMs = 5000 } = this.config;
+    if (!Number.isSafeInteger(iterations) || iterations < 0) {
+      throw new Error('iterations must be a non-negative integer (0 repeats until stopped)');
+    }
+    // Node timers cannot represent delays above this limit without truncation.
+    for (const [name, value] of Object.entries({ intervalMs, shutdownTimeoutMs,
+      waitTime: this.config.waitTime ?? 500 })) {
+      if (!Number.isInteger(value) || value < (name === 'shutdownTimeoutMs' ? 1 : 0) || value > 2147483647) {
+        throw new Error(`${name} must be an integer between ${name === 'shutdownTimeoutMs' ? 1 : 0} and 2147483647`);
+      }
+    }
+    if (typeof continueOnError !== 'boolean') throw new Error('continueOnError must be a boolean');
+    if (!Array.isArray(this.urls) || this.urls.length === 0 || this.urls.some(url => typeof url !== 'string')) {
+      throw new Error('data.urls must be a non-empty array of URL strings');
+    }
+
+    const summary = { iterations: 0, succeeded: 0, failed: 0, interrupted: false };
+    if (signal?.aborted) return { ...summary, interrupted: true };
+    let browser;
+    let closing;
+    let failure;
+    const close = () => closing ??= closeResource(browser, 'Browser', shutdownTimeoutMs);
+    const interrupt = () => {
+      // Observe rejection here; the finally block awaits and reports cleanup errors.
+      void close().catch(() => {});
+    };
+    try {
+      if (this.config.logging) this.logger.log('Puppeteer starting');
+      browser = await this.launch({
+        ...(this.config.debug ? this.config.browserOptions?.debug : this.config.browserOptions?.headless),
+        // The CLI owns shutdown so Puppeteer cannot exit before our cleanup finishes.
+        handleSIGINT: false, handleSIGTERM: false
+      }, this.config.stealth);
+      signal?.addEventListener('abort', interrupt, { once: true });
+      signal?.throwIfAborted();
+      for (let iteration = 0; iterations === 0 || iteration < iterations; iteration++) {
+        for (const url of this.urls) {
+          signal?.throwIfAborted();
+          try {
+            await this.visit(browser, url, signal);
+            signal?.throwIfAborted();
+            summary.succeeded++;
+          } catch (cause) {
+            if (signal?.aborted) throw cause;
+            summary.failed++;
+            const error = new Error(`Visit failed for ${url}: ${cause.message}`, { cause });
+            // A leaked page is a lifecycle failure, not a recoverable visit failure.
+            if (!continueOnError || cause instanceof CleanupError) throw error;
+            this.logger.error(error.message);
+          }
+        }
+        summary.iterations++;
+        if (iterations === 0 || iteration + 1 < iterations) {
+          await sleep(intervalMs, undefined, { signal });
+        }
+      }
+    } catch (error) {
+      if (!signal?.aborted) failure = error;
+    } finally {
+      signal?.removeEventListener('abort', interrupt);
+      if (browser) {
+        try {
+          await close();
+        } catch (error) {
+          failure = combineErrors(failure, error);
+        }
+      }
+    }
+    if (failure) throw failure;
+    return { ...summary, interrupted: Boolean(signal?.aborted) };
+  }
+};
