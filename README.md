@@ -38,8 +38,9 @@ Edit `data.json`, or keep customer-specific URLs in the ignored `data.local.json
 ```
 
 Entries must be absolute HTTP(S) URLs without embedded username/password
-credentials. URLs are validated before Chrome starts. Verbose visit/error logs
-include URLs, so keep secrets out of query strings as well.
+credentials. URLs and criteria are validated before Chrome starts. Logs and reports
+redact URL query values, fragments, and embedded credentials. Requests still use
+the original URL; redaction does not change the traffic sent.
 
 ## Configuration and precedence
 
@@ -96,6 +97,10 @@ A minimal configuration file can be `{}`. For example:
 | `viewport` | `{"width":1280,"height":720}` | `--viewport 1280x720` or `--viewport native` |
 | `browserArgs` | `[]` | Repeat `--browser-arg=--flag` |
 | `urlsFile` | Bundled `data.json` | `--urls-file PATH` |
+| `sessionMode` | `"shared"` | `--session-mode shared` or `--session-mode isolated` |
+| `criteriaTimeoutMs` | `10000` | `--criteria-timeout-ms MS` |
+| `reportFile` | `null` (no file) | `--report PATH` or `--report none` |
+| `reportMaxVisits` | `1000` | `--report-max-visits N` |
 
 Boolean CLI options support negation, such as `--no-stealth`, `--no-debug`, and
 `--no-continue-on-error`. This lets the CLI override `true` in lower-precedence
@@ -104,7 +109,7 @@ selects headless mode without DevTools. Explicit `headless`/`devtools` settings 
 the same source override that shorthand. DevTools requires headless mode disabled.
 
 Time values are integer milliseconds up to 2147483647. Launch, navigation, and
-cleanup timeouts must be positive; other delays may be zero. `iterations` accepts
+cleanup/criteria timeouts must be positive; other delays may be zero. `iterations` accepts
 non-negative safe integers. Viewport dimensions must be integers from 1 to 16384;
 JSON `null` selects the native browser window size.
 
@@ -136,7 +141,7 @@ set them in your deployment environment, or use Node's `--env-file` support.
 Native Puppeteer variables for browser download/cache configuration remain
 available; use the `TRAFFIC_BOT_*` options for the tool's validated runtime settings.
 
-`--validate` checks configuration, URL files, and any explicit executable path,
+`--validate` checks configuration, URL/criteria files, report paths, and any explicit executable path,
 then exits without loading Puppeteer, launching Chrome, visiting URLs, or downloading
 anything. It does not prove that the managed browser is installed or that targets
 are reachable. `--help` works without reading configuration files.
@@ -169,10 +174,123 @@ runtime explicitly requires disabling Chrome's sandbox, use `--no-sandbox`.
 Neither exception is enabled by default. Use these typed options rather than
 passing the corresponding raw Chrome flags through `browserArgs`.
 
+## Success criteria
+
+Plain URL strings keep their navigation-only behavior. A resolved navigation is
+recorded as `navigation_completed`, even if the server returned 404 or 500. It is
+not evidence of an application-level success. Use a structured entry to assert the
+outcome needed by the PoC:
+
+```json
+{
+  "urls": [
+    "https://www.example.com/",
+    {
+      "url": "https://www.example.com/protected",
+      "expect": { "status": 403, "selector": "#challenge" }
+    },
+    {
+      "url": "https://www.example.com/instrumented",
+      "expect": {
+        "status": 200,
+        "selector": "#ready",
+        "response": { "urlIncludes": "/collect", "status": 204 }
+      }
+    }
+  ]
+}
+```
+
+All criteria on an entry must pass. `status` checks the final main-navigation
+response after redirects; an expected block status such as 403 is a valid success.
+`selector` uses Puppeteer's selector syntax and must become visible.
+`response.urlIncludes` matches a substring of a response URL from this page;
+`response.status` is optional. Choose a specific substring to avoid matching an
+unrelated response. This observes the response, not server-side processing of an
+analytics event. No response headers or bodies are captured.
+
+The response observer is attached before navigation, so early beacons are retained.
+After navigation, scrolling, and the configured dwell time, dynamic criteria are
+checked concurrently for up to `criteriaTimeoutMs`. This timeout is separate from
+`navigationTimeoutMs`; it does not include navigation/scroll/dwell time. Malformed
+selector syntax produces a criterion error at runtime; `--validate` checks the
+configuration shape without loading a browser.
+
+Visit outcomes are `navigation_completed`, `criteria_satisfied`, `criteria_failed`
+(status mismatch), `criteria_timeout`, `error`, or `interrupted`. Per-criterion
+outcomes are `passed`, `failed`, `timed_out`, `error`, or `interrupted`. When several criteria
+fail, all completed checks remain in the report. Navigation and verified-criteria
+counts are shown separately in the terminal.
+
+## Session modes
+
+`shared` is the default: all pages and passes use the browser's default context,
+sharing cookies and local storage. This models a returning visitor or journey.
+`isolated` creates a fresh browser context for each visit and closes it afterward,
+including after errors. Cookies/cache/storage are separated between visits, even
+when the same URL is repeated. Both modes reuse one browser process and support
+the existing stealth option; isolation does not change the machine's network identity.
+
+```console
+npm start -- --session-mode isolated --iterations 3
+```
+
+## Structured reports
+
+The runner always returns a versioned report in memory. To save it as JSON:
+
+```console
+mkdir reports
+npm start -- --report reports/run.json
+npm start -- --session-mode isolated --report reports/run.json --continue-on-error
+```
+
+`reportFile` uses the same path rules as other settings. Its parent directory must
+already exist and be writable. It must not be the selected configuration file,
+URL-list file, or browser executable. Existing report files are replaced. Use
+`--report none` to disable a report path from a lower-precedence source. The
+`reports/` directory is ignored by Git if you choose to create it for outputs.
+
+Each report contains:
+
+- `schemaVersion`, unique `runId`, UTC start/finish timestamps, duration, and run status.
+- `runtime`: tool, Node and browser versions, operating system, and CPU architecture.
+- `settings`: execution settings including session mode, stealth, timeouts, viewport,
+  and TLS/sandbox exceptions. Raw browser arguments and customer file locations are omitted.
+- `summary`: completed iterations, succeeded/failed visits, interruption state,
+  total completed navigations, and visits satisfying explicit criteria.
+- `visits`: iteration/index, redacted requested/final URLs, HTTP status, navigation
+  and total duration, outcome, criteria results, and categorized errors.
+- `errors`: fatal run/cleanup/report errors; `omittedVisits`: number of older visit
+  details discarded by the retention limit.
+
+The JSON file is checkpointed before browser launch and after every visit, then
+finalized on completion, failure, or handled interruption. Each checkpoint is
+written to a temporary file with owner-only permissions and renamed into place,
+so readers see complete JSON. A hard kill or power loss can leave the last
+checkpoint with `status: "running"`; it cannot contain a finalized interrupted visit.
+A report-write failure stops execution and is reported as an error.
+
+`reportMaxVisits` bounds memory and file size by retaining the latest visits
+(default 1000). Aggregate counts still cover the entire run. Increase this limit
+when a finite experiment needs every visit recorded; this is a bounded snapshot,
+not an unlimited event archive.
+
+Redaction removes all query values, URL fragments, and URL username/password
+fields, including in browser errors and matching network-response URLs. Common
+plain-text credential assignments and bearer tokens are also redacted. URL paths
+and selector text remain useful diagnostic evidence and can contain sensitive
+application-specific information; do not put secrets in those fields. Raw request
+headers, bodies, cookies, browser arguments, and stacks are not written to reports.
+
+For programmatic use, `await bot.run()` now returns the full report; counts are
+under `report.summary`. Fail-fast errors still reject and expose partial evidence
+as `error.report`. With `continueOnError`, visit failures return a report with
+`status: "failed"`. The CLI preserves a nonzero exit status in either case.
+
 ## Repetition, errors, and shutdown
 
-Each iteration visits every URL sequentially. One browser is shared across all
-iterations, so cookies and session state persist until the run ends.
+Each iteration visits every URL sequentially. Session state follows `sessionMode`.
 `intervalMs` is a delay after a pass completes; no interval is added after the
 last pass. It does not impose an HTTP request rate: one page may make many requests.
 
@@ -189,7 +307,8 @@ kill only its own browser process and reports the cleanup error.
 
 Exit codes are `0` for success, `1` for failures (including when continuing after
 visit errors), `130` for Ctrl+C, and `143` for SIGTERM. Failures are printed even
-when `logging` is false. A completed/interrupted run prints a summary; an interrupted
+when `logging` is false. Completed, interrupted, and failed runs print a summary
+when a report has been initialized; an interrupted
 pass is not counted as a completed iteration.
 
 ## Migrating older configuration
@@ -216,8 +335,19 @@ npm audit
 ```
 
 Tests use fake browsers and temporary files and send no traffic to external targets.
-They cover configuration, precedence, CLI options, repetition, failure handling,
-resource cleanup, and OS-signal handling.
+They cover configuration, precedence, CLI options, criteria, session/context cleanup,
+reporting/redaction, repetition, failure handling, and OS-signal handling.
+
+For real Chrome checks against a localhost fixture (no external website traffic):
+
+```console
+npm run test:browser
+```
+
+This requires the matching managed Chrome to be installed. If you use an alternate
+Puppeteer cache directory, set `PUPPETEER_CACHE_DIR` for both browser installation
+and the test command. The integration suite verifies real cookies/local-storage
+isolation, selector/response criteria, redirects, JSON reports, and CLI interruption.
 
 Puppeteer 25 removes the vulnerable `extract-zip`, FTP proxy, and `js-yaml` chains.
 Removing Forever eliminates its legacy watcher/configuration chains. The Glob 14

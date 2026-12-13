@@ -89,7 +89,7 @@ test('accepts valid HTTP(S) URLs and rejects malformed, unsafe, or credential-be
   for (const value of [undefined, [], {}, ['file:///tmp/test'], ['javascript:alert(1)'],
     ['https://'], ['example.invalid'], [' https://example.invalid'], [3],
     ['https://user:secret@example.invalid'], ['https:example.invalid']]) {
-    assert.throws(() => validateUrls(value), /HTTP\(S\)/);
+    assert.throws(() => validateUrls(value), /HTTP\(S\)|JSON object/);
   }
   assert.throws(() => validateUrls(['https://user:secret@example.invalid']), error => !error.message.includes('secret'));
 });

@@ -10,7 +10,8 @@
   },
   "scripts": {
     "start": "node index.js",
-    "test": "node --test"
+    "test": "node --test",
+    "test:browser": "node --test integration/browser.smoke.js"
   },
   "repository": {
     "type": "git",

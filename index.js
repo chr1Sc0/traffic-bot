@@ -1,6 +1,14 @@
 // Scope: generate browser traffic only for authorized labs and consented PoCs.
 const { loadConfiguration, helpText } = require('./configuration');
 const Bot = require('./app');
+const { redactText } = require('./reporting');
+
+function printSummary(report) {
+  const result = report.summary;
+  console.log(`Completed ${result.iterations} iteration(s): ${result.succeeded} visit(s) succeeded, ${result.failed} failed${result.interrupted ? ' (interrupted)' : ''}.`);
+  console.log(`Evidence: ${result.navigationCompleted} navigation(s) completed; ${result.criteriaSatisfied} visit(s) satisfied explicit criteria.`);
+  if (report.omittedVisits) console.log(`Retained ${report.visits.length} visit details; ${report.omittedVisits} older details omitted.`);
+}
 
 async function main() {
   const settings = loadConfiguration();
@@ -30,8 +38,11 @@ async function main() {
   try {
     const bot = new Bot({ config, urls });
     const result = await bot.run({ signal: controller.signal });
-    console.log(`Completed ${result.iterations} iteration(s): ${result.succeeded} visit(s) succeeded, ${result.failed} failed${result.interrupted ? ' (interrupted)' : ''}.`);
-    process.exitCode = result.failed ? 1 : 0;
+    printSummary(result);
+    process.exitCode = result.summary.failed ? 1 : 0;
+  } catch (error) {
+    if (error.report) printSummary(error.report);
+    throw error;
   } finally {
     process.off('SIGINT', onInterrupt);
     process.off('SIGTERM', onTerminate);
@@ -40,6 +51,6 @@ async function main() {
 }
 
 main().catch(error => {
-  console.error(`Traffic Bot failed: ${error.message}`);
+  console.error(`Traffic Bot failed: ${redactText(error.message)}`);
   process.exitCode ||= 1;
 });

@@ -24,6 +24,10 @@ const SETTINGS = {
   slowMo: { flag: 'slow-mo-ms', type: 'integer', default: 0, help: 'Delay browser operations for interactive debugging' },
   viewport: { flag: 'viewport', type: 'viewport', default: { width: 1280, height: 720 }, help: 'WIDTHxHEIGHT, or native for the browser window size' },
   browserArgs: { flag: 'browser-arg', type: 'array', default: [], help: 'Extra Chrome argument; repeat using --browser-arg=--flag' },
+  sessionMode: { flag: 'session-mode', type: 'enum', choices: ['shared', 'isolated'], default: 'shared', help: 'Reuse session state, or isolate each visit' },
+  criteriaTimeoutMs: { flag: 'criteria-timeout-ms', type: 'integer', min: 1, default: 10000, help: 'Deadline for post-navigation criteria' },
+  reportFile: { flag: 'report', type: 'path', default: null, help: 'JSON report filename, or none to disable file output' },
+  reportMaxVisits: { flag: 'report-max-visits', type: 'integer', min: 1, default: 1000, help: 'Retain the latest N visit details; totals cover all visits' },
   urlsFile: { flag: 'urls-file', type: 'path', default: path.join(__dirname, 'data.json'), help: 'JSON file containing {"urls": [...]}' }
 };
 const environmentName = key => `TRAFFIC_BOT_${key.replace(/[A-Z]/g, letter => `_${letter}`).toUpperCase()}`;
@@ -34,13 +38,14 @@ function object(value, label) {
 
 function validateValue(key, value, label) {
   const spec = SETTINGS[key];
+  if (spec.type === 'enum' && !spec.choices.includes(value)) throw new Error(`${label} must be ${spec.choices.join(' or ')}`);
   if (spec.type === 'boolean' && typeof value !== 'boolean') throw new Error(`${label} must be a boolean`);
   if (spec.type === 'integer' && (!Number.isSafeInteger(value) || value < (spec.min ?? 0) || value > (spec.max ?? MAX_DELAY))) {
     throw new Error(`${label} must be an integer between ${spec.min ?? 0} and ${spec.max ?? MAX_DELAY}`);
   }
-  if (spec.type === 'path' && !(key === 'executablePath' && value === null)
+  if (spec.type === 'path' && !(['executablePath', 'reportFile'].includes(key) && value === null)
     && (typeof value !== 'string' || value.trim() === '' || value.includes('\0'))) {
-    throw new Error(`${label} must be a non-empty path${key === 'executablePath' ? ' or null' : ''}`);
+    throw new Error(`${label} must be a non-empty path${['executablePath', 'reportFile'].includes(key) ? ' or null' : ''}`);
   }
   if (spec.type === 'array') {
     if (!Array.isArray(value) || value.some(arg => typeof arg !== 'string' || !arg.startsWith('--') || arg.includes('\0'))) {
@@ -80,7 +85,7 @@ function validateLayer(layer, label, baseDir) {
 }
 
 function textValue(key, value, label) {
-  if (key === 'executablePath' && value === 'managed') return null;
+  if ((key === 'executablePath' && value === 'managed') || (key === 'reportFile' && value === 'none')) return null;
   const type = SETTINGS[key].type;
   if (type === 'boolean') {
     if (!['true', 'false'].includes(value)) throw new Error(`${label} must be true or false`);
@@ -170,21 +175,60 @@ function resolveConfig({ file = {}, env = {}, cli = {}, baseDir = process.cwd(),
       throw new Error('executablePath must point to an existing executable file; use --browser-path or null for managed Chrome');
     }
   }
+  if (config.reportFile !== null) {
+    if ([config.urlsFile, config.executablePath].includes(config.reportFile)) throw new Error('reportFile must not overwrite input files');
+    try {
+      const directory = path.dirname(config.reportFile);
+      if (!fs.statSync(directory).isDirectory()) throw new Error();
+      fs.accessSync(directory, fs.constants.W_OK);
+      if (fs.existsSync(config.reportFile) && !fs.statSync(config.reportFile).isFile()) throw new Error();
+    } catch { throw new Error('reportFile must have an existing writable parent directory and identify a file'); }
+  }
   return config;
 }
 
-function validateUrls(urls) {
-  if (!Array.isArray(urls) || urls.length === 0) throw new Error('data.urls must be a non-empty array of HTTP(S) URL strings');
-  return Array.from(urls, (value, index) => {
-    try {
-      if (typeof value !== 'string' || value.trim() !== value || !/^https?:\/\//i.test(value)) throw new Error();
-      const url = new URL(value);
-      if (!['http:', 'https:'].includes(url.protocol) || !url.hostname || url.username || url.password) throw new Error();
-      return value;
-    } catch {
-      // Do not echo a malformed URL that could contain credentials.
-      throw new Error(`data.urls[${index}] must be an absolute HTTP(S) URL without embedded credentials`);
+function validateHttpUrl(value, label) {
+  try {
+    if (typeof value !== 'string' || value.trim() !== value || !/^https?:\/\//i.test(value)) throw new Error();
+    const url = new URL(value);
+    if (!['http:', 'https:'].includes(url.protocol) || !url.hostname || url.username || url.password) throw new Error();
+    return value;
+  } catch { throw new Error(`${label} must be an absolute HTTP(S) URL without embedded credentials`); }
+}
+
+function validateExpectation(expect, label) {
+  object(expect, label);
+  if (Object.keys(expect).length === 0) throw new Error(`${label} must specify at least one criterion`);
+  for (const key of Object.keys(expect)) {
+    if (!['status', 'selector', 'response'].includes(key)) throw new Error(`${label}: unknown criterion ${key}`);
+  }
+  const status = (value, name) => {
+    if (!Number.isInteger(value) || value < 100 || value > 599) throw new Error(`${name} must be an HTTP status integer between 100 and 599`);
+  };
+  if (expect.status !== undefined) status(expect.status, `${label}.status`);
+  if (expect.selector !== undefined && (typeof expect.selector !== 'string' || expect.selector.trim() === '')) {
+    throw new Error(`${label}.selector must be a non-empty selector string`);
+  }
+  if (expect.response !== undefined) {
+    object(expect.response, `${label}.response`);
+    if (Object.keys(expect.response).some(key => !['urlIncludes', 'status'].includes(key))) throw new Error(`${label}.response: unknown setting`);
+    if (typeof expect.response.urlIncludes !== 'string' || expect.response.urlIncludes.trim() === '') {
+      throw new Error(`${label}.response.urlIncludes must be a non-empty URL substring`);
     }
+    if (expect.response.status !== undefined) status(expect.response.status, `${label}.response.status`);
+  }
+  return structuredClone(expect);
+}
+
+function validateUrls(urls) {
+  if (!Array.isArray(urls) || urls.length === 0) throw new Error('data.urls must be a non-empty array of HTTP(S) URLs or visit objects');
+  return Array.from(urls, (entry, index) => {
+    const label = `data.urls[${index}]`;
+    if (typeof entry === 'string') return validateHttpUrl(entry, label);
+    object(entry, label);
+    if (Object.keys(entry).some(key => !['url', 'expect'].includes(key))) throw new Error(`${label}: unknown visit setting`);
+    return { url: validateHttpUrl(entry.url, `${label}.url`),
+      ...(entry.expect === undefined ? {} : { expect: validateExpectation(entry.expect, `${label}.expect`) }) };
   });
 }
 
@@ -219,6 +263,7 @@ function loadConfiguration({ args = process.argv.slice(2), env = process.env, cw
   const configFile = path.resolve(cwd, filename);
   const file = readJson(configFile, 'configuration');
   const config = resolveConfig({ file, env, cli: parsed.cli, baseDir: path.dirname(configFile), cwd });
+  if (config.reportFile === configFile) throw new Error('reportFile must not overwrite the configuration file');
   return { config, urls: loadUrls(config.urlsFile), validate: parsed.validate,
     legacy: Object.hasOwn(file, 'browserOptions') };
 }

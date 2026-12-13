@@ -6,6 +6,10 @@ const { spawnSync } = require('node:child_process');
 const path = require('node:path');
 const Bot = require('../app');
 
+function assertSummary(report, expected) {
+  for (const [key, value] of Object.entries(expected)) assert.equal(report.summary[key], value);
+}
+
 function fixture(overrides = {}, config = {}) {
   const events = [];
   const errors = [];
@@ -41,14 +45,14 @@ test('run remains pending until launch, visits, and cleanup finish', { timeout: 
   await Promise.resolve();
   assert.equal(finished, false);
   release(f.browser);
-  assert.deepEqual(await running, { iterations: 1, succeeded: 2, failed: 0, interrupted: false });
+  assertSummary(await running, { iterations: 1, succeeded: 2, failed: 0, interrupted: false });
   assert.deepEqual(f.events, ['newPage', 'https://example.invalid/a', 'page.close',
     'newPage', 'https://example.invalid/b', 'page.close', 'browser.close']);
 });
 
 test('repeats the complete URL list and closes the browser once', { timeout: 5000 }, async () => {
   const f = fixture({}, { iterations: 3 });
-  assert.deepEqual(await f.bot.run(), { iterations: 3, succeeded: 6, failed: 0, interrupted: false });
+  assertSummary(await f.bot.run(), { iterations: 3, succeeded: 6, failed: 0, interrupted: false });
   assert.equal(f.events.filter(event => event === 'browser.close').length, 1);
 });
 
@@ -81,7 +85,7 @@ test('continueOnError records failures and continues through all iterations', { 
   const f = fixture({ page: { async goto(url) {
     if (url.endsWith('/a')) throw new Error('offline');
   } } }, { iterations: 2, continueOnError: true });
-  assert.deepEqual(await f.bot.run(), { iterations: 2, succeeded: 2, failed: 2, interrupted: false });
+  assertSummary(await f.bot.run(), { iterations: 2, succeeded: 2, failed: 2, interrupted: false });
   assert.equal(f.errors.length, 2);
   assert.match(f.errors[0], /https:\/\/example.invalid\/a: offline/);
   assert.equal(f.events.filter(event => event === 'page.close').length, 4);
@@ -112,14 +116,14 @@ test('does not launch if already interrupted', { timeout: 5000 }, async () => {
   const controller = new AbortController();
   controller.abort();
   const f = fixture({ launch: async () => { assert.fail('must not launch'); } });
-  assert.equal((await f.bot.run({ signal: controller.signal })).interrupted, true);
+  assert.equal((await f.bot.run({ signal: controller.signal })).summary.interrupted, true);
 });
 
 test('interruption during launch closes the acquired browser without visiting', { timeout: 5000 }, async () => {
   const controller = new AbortController();
   const f = fixture();
   f.bot.launch = async () => { controller.abort(); return f.browser; };
-  assert.deepEqual(await f.bot.run({ signal: controller.signal }),
+  assertSummary(await f.bot.run({ signal: controller.signal }),
     { iterations: 0, succeeded: 0, failed: 0, interrupted: true });
   assert.deepEqual(f.events, ['browser.close']);
 });
@@ -138,8 +142,8 @@ test('interruption during navigation closes the browser once and stops new visit
     rejectNavigation(new Error('browser disconnected'));
   };
   const result = await f.bot.run({ signal: controller.signal });
-  assert.equal(result.interrupted, true);
-  assert.equal(result.failed, 0);
+  assert.equal(result.summary.interrupted, true);
+  assert.equal(result.summary.failed, 0);
   assert.equal(f.events.filter(event => event === 'newPage').length, 1);
   assert.equal(f.events.filter(event => event === 'browser.close').length, 1);
 });
@@ -151,7 +155,7 @@ test('interruption cancels analytics dwell time', { timeout: 5000 }, async () =>
   // Wait until navigation/scrolling have yielded to the dwell timer.
   await sleep(20);
   controller.abort();
-  assert.equal((await running).interrupted, true);
+  assert.equal((await running).summary.interrupted, true);
   assert.equal(f.events.filter(event => event === 'newPage').length, 1);
 });
 
@@ -162,8 +166,8 @@ test('interruption cancels the interval in unlimited repetition mode', { timeout
   while (f.events.filter(event => event === 'page.close').length < 2) await sleep(1);
   controller.abort();
   const result = await running;
-  assert.equal(result.iterations, 1);
-  assert.equal(result.interrupted, true);
+  assert.equal(result.summary.iterations, 1);
+  assert.equal(result.summary.interrupted, true);
   assert.equal(f.events.filter(event => event === 'newPage').length, 2);
 });
 
@@ -173,7 +177,7 @@ test('waits between iterations but not after the last iteration', { timeout: 500
   while (f.events.filter(event => event === 'page.close').length < 2) await sleep(1);
   await sleep(10);
   assert.equal(f.events.filter(event => event === 'newPage').length, 2);
-  assert.equal((await running).iterations, 2);
+  assert.equal((await running).summary.iterations, 2);
 });
 
 test('stalled browser cleanup is bounded and kills only its child process', { timeout: 5000 }, async () => {
@@ -219,7 +223,7 @@ test('CLI returns failure status for continued visit failures and cleanup errors
   const appPath = require.resolve('../app');
   const entrypoint = require.resolve('../index');
   for (const body of [
-    "return { iterations: 1, succeeded: 1, failed: 1, interrupted: false };",
+    "return { summary: { iterations: 1, succeeded: 1, failed: 1, interrupted: false, navigationCompleted: 1, criteriaSatisfied: 0 } };",
     "throw new Error('browser cleanup failed');"
   ]) {
     const source = `require.cache[${JSON.stringify(appPath)}] = { exports: class {
@@ -243,7 +247,7 @@ test('CLI turns SIGINT and SIGTERM into cancellation and conventional exit codes
         setTimeout(() => process.kill(process.pid, ${JSON.stringify(signal)}), 10);
         await new Promise(resolve => signal.addEventListener('abort', resolve, {once: true}));
         clearInterval(keepAlive);
-        return { iterations: 0, succeeded: 0, failed: 0, interrupted: true };
+        return { summary: { iterations: 0, succeeded: 0, failed: 0, interrupted: true, navigationCompleted: 0, criteriaSatisfied: 0 } };
       }
     } }; require(${JSON.stringify(entrypoint)});`;
     const result = spawnSync(process.execPath, ['-e', source], { encoding: 'utf8', timeout: 5000 });

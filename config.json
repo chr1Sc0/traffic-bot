@@ -11,5 +11,9 @@
   "acceptInsecureCerts": false,
   "sandbox": true,
   "launchTimeoutMs": 30000,
-  "navigationTimeoutMs": 30000
+  "navigationTimeoutMs": 30000,
+  "sessionMode": "shared",
+  "criteriaTimeoutMs": 10000,
+  "reportFile": null,
+  "reportMaxVisits": 1000
 }

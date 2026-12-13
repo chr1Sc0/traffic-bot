@@ -113,3 +113,6 @@ chrome/mac_arm-135.0.7049.84/
 # Local lab/customer configuration
 config.local.json
 data.local.json
+
+# Generated PoC reports
+reports/
