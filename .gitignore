@@ -109,3 +109,7 @@ chrome/mac_arm-135.0.7049.84/
 
 # Claude Settings
 .claude/
+
+# Local lab/customer configuration
+config.local.json
+data.local.json

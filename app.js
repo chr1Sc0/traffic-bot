@@ -1,5 +1,6 @@
 // Scope: generate browser traffic only for authorized labs and consented PoCs.
 const { setTimeout: sleep } = require('node:timers/promises');
+const { resolveConfig, validateUrls, loadUrls, browserOptions } = require('./configuration');
 
 async function launchBrowser(options, stealth) {
   // Each run gets its own plugin registry, so repeated runs do not accumulate plugins.
@@ -47,7 +48,7 @@ async function closeResource(resource, label, timeoutMs) {
 }
 
 module.exports = class Bot {
-  constructor({ config = require('./config.json'), urls = require('./data.json').urls,
+  constructor({ config = require('./config.json'), urls,
     launch = launchBrowser, logger = console } = {}) {
     this.config = config;
     this.urls = urls;
@@ -63,7 +64,9 @@ module.exports = class Bot {
       page = await browser.newPage();
       signal?.throwIfAborted();
       if (this.config.logging) this.logger.log(`Opening URL ${url}`);
-      await page.goto(url, { waitUntil: ['load', 'networkidle2'] });
+      await page.goto(url, {
+        waitUntil: ['load', 'networkidle2'], timeout: this.config.navigationTimeoutMs
+      });
 
       // Preserve the existing scroll behavior used to trigger page analytics.
       let previousHeight = -1;
@@ -91,22 +94,9 @@ module.exports = class Bot {
   }
 
   async run({ signal } = {}) {
-    const { iterations = 1, intervalMs = 0, continueOnError = false,
-      shutdownTimeoutMs = 5000 } = this.config;
-    if (!Number.isSafeInteger(iterations) || iterations < 0) {
-      throw new Error('iterations must be a non-negative integer (0 repeats until stopped)');
-    }
-    // Node timers cannot represent delays above this limit without truncation.
-    for (const [name, value] of Object.entries({ intervalMs, shutdownTimeoutMs,
-      waitTime: this.config.waitTime ?? 500 })) {
-      if (!Number.isInteger(value) || value < (name === 'shutdownTimeoutMs' ? 1 : 0) || value > 2147483647) {
-        throw new Error(`${name} must be an integer between ${name === 'shutdownTimeoutMs' ? 1 : 0} and 2147483647`);
-      }
-    }
-    if (typeof continueOnError !== 'boolean') throw new Error('continueOnError must be a boolean');
-    if (!Array.isArray(this.urls) || this.urls.length === 0 || this.urls.some(url => typeof url !== 'string')) {
-      throw new Error('data.urls must be a non-empty array of URL strings');
-    }
+    this.config = resolveConfig({ file: this.config });
+    this.urls = this.urls === undefined ? loadUrls(this.config.urlsFile) : validateUrls(this.urls);
+    const { iterations, intervalMs, continueOnError, shutdownTimeoutMs } = this.config;
 
     const summary = { iterations: 0, succeeded: 0, failed: 0, interrupted: false };
     if (signal?.aborted) return { ...summary, interrupted: true };
@@ -120,11 +110,7 @@ module.exports = class Bot {
     };
     try {
       if (this.config.logging) this.logger.log('Puppeteer starting');
-      browser = await this.launch({
-        ...(this.config.debug ? this.config.browserOptions?.debug : this.config.browserOptions?.headless),
-        // The CLI owns shutdown so Puppeteer cannot exit before our cleanup finishes.
-        handleSIGINT: false, handleSIGTERM: false
-      }, this.config.stealth);
+      browser = await this.launch(browserOptions(this.config), this.config.stealth);
       signal?.addEventListener('abort', interrupt, { once: true });
       signal?.throwIfAborted();
       for (let iteration = 0; iterations === 0 || iteration < iterations; iteration++) {
