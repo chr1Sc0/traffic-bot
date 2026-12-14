@@ -1,0 +1,42 @@
+# syntax=docker/dockerfile:1
+# Node 24.24.0 on Debian Bookworm; the multi-platform digest fixes the exact base.
+FROM node:24-bookworm-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8 AS base
+ARG TARGETARCH
+ENV NODE_ENV=production \
+    LANG=C.UTF-8 \
+    PUPPETEER_CACHE_DIR=/opt/puppeteer \
+    PUPPETEER_TMP_DIR=/tmp \
+    XDG_CONFIG_HOME=/tmp/traffic-bot-config \
+    XDG_CACHE_HOME=/tmp/traffic-bot-cache
+WORKDIR /app
+COPY --chmod=644 package.json package-lock.json ./
+# Browser installation is explicit: npm lifecycle scripts do not download another build.
+# --install-deps uses the matching Chrome archive's Debian dependency manifest.
+RUN case "$TARGETARCH" in amd64|arm64) ;; *) echo "Supported platforms: linux/amd64, linux/arm64" >&2; exit 1 ;; esac \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates fonts-liberation tini unzip \
+    && npm ci --omit=dev --ignore-scripts \
+    && npx --no-install puppeteer browsers install chrome --install-deps \
+    && npm cache clean --force \
+    && apt-get clean \
+    && find /var/lib/apt/lists -mindepth 1 -delete \
+    && mkdir /reports \
+    && chown node:node /reports
+COPY --chmod=644 app.js configuration.js criteria.js reporting.js index.js ./
+# Fixed placeholders keep customer-edited config/data files out of the image.
+COPY --chmod=644 container/config.json container/data.json ./
+COPY --chmod=644 LICENSE ./
+USER 1000:1000
+STOPSIGNAL SIGTERM
+# Tini forwards termination to Node and reaps orphaned browser subprocesses.
+ENTRYPOINT ["/usr/bin/tini", "--", "node", "/app/index.js"]
+# Starting an image without arguments validates its bundled examples without traffic.
+CMD ["--validate"]
+
+# CI adds only fixtures/tests; application files, dependencies, and user are identical.
+FROM base AS checks
+COPY --chown=1000:1000 test/ ./test/
+COPY --chown=1000:1000 integration/ ./integration/
+
+# The default release image excludes test fixtures and source-control metadata.
+FROM base AS runtime

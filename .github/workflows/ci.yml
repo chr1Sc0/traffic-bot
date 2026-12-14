@@ -1,0 +1,96 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Minimum Node on Linux
+            os: ubuntu-24.04
+            node: '22.12.0'
+          - name: Pinned Node on Linux
+            os: ubuntu-24.04
+            node: ''
+          - name: Pinned Node on Windows
+            os: windows-2025
+            node: ''
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: ${{ matrix.node }}
+          node-version-file: .node-version
+          cache: npm
+      - name: Clean dependency installation without downloading a browser
+        run: npm ci --ignore-scripts
+      - name: Validate bundled configuration without network traffic
+        run: npm start -- --validate
+      - name: Unit, configuration, lifecycle, and report checks
+        run: npm test
+      - name: Audit production dependencies
+        if: matrix.name == 'Pinned Node on Linux'
+        run: npm audit --omit=dev --audit-level=high
+
+  containers:
+    name: Container and Chrome (${{ matrix.arch }})
+    needs: checks
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            os: ubuntu-24.04
+          - arch: arm64
+            os: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .node-version
+      - name: Validate Compose configuration
+        run: docker compose config --quiet
+      - name: Build runtime and checks images on the native architecture
+        run: |
+          docker build --platform linux/${{ matrix.arch }} --target runtime -t traffic-bot:ci .
+          docker build --platform linux/${{ matrix.arch }} --target checks -t traffic-bot:checks .
+      - name: Verify packaged runtime and entry point without network access
+        run: |
+          test "$(docker image inspect --format '{{.Config.User}}' traffic-bot:ci)" = '1000:1000'
+          test "$(docker run --rm --network none --entrypoint node traffic-bot:ci --version)" = "v$(cat .node-version)"
+          docker run --rm --network none --read-only --tmpfs /tmp:rw,size=1g traffic-bot:ci
+          docker run --rm --network none --read-only --tmpfs /tmp:rw,size=1g traffic-bot:ci --help
+      - name: Unit checks inside the image without network access
+        run: docker run --rm --network none --read-only --tmpfs /tmp:rw,size=1g --entrypoint /usr/bin/tini traffic-bot:checks -- node --test
+      - name: Real Chrome integration checks on loopback only
+        run: >-
+          docker run --rm --network none --cap-add SYS_ADMIN
+          --read-only --tmpfs /tmp:rw,size=1g --shm-size=1g
+          --entrypoint /usr/bin/tini traffic-bot:checks
+          -- node --test integration/browser.smoke.js
+      - name: Runtime mounts, persistent report, and Docker-stop smoke check
+        env:
+          CONTAINER_IMAGE: traffic-bot:ci
+        run: node integration/container.smoke.js

@@ -6,7 +6,8 @@ analytics to run. Use only against targets you own or have permission to test.
 
 ## Quick start
 
-Use Node.js 22.12.0 or newer:
+Use Node.js 22.12.0 or newer. `.node-version` pins Node 24.24.0 for development
+and CI, matching the container runtime:
 
 ```console
 npm ci
@@ -326,6 +327,148 @@ The old string `"true"` is rejected; use a JSON boolean. The misspelled
 `acceptInsecureCerts`. Correct legacy certificate/sandbox flags are normalized to
 the matching typed settings. Remove old platform-specific executable paths to use
 managed Chrome, and remove sandbox/TLS exceptions when they are no longer needed.
+
+## Container deployment
+
+Use Docker with BuildKit and Compose v2. Build the image on Linux amd64 or arm64,
+including Docker Desktop on Apple Silicon:
+
+```console
+docker build --target runtime -t traffic-bot:local .
+docker run --rm --network none traffic-bot:local
+```
+
+The second command validates fixed placeholder configuration and exits without
+launching Chrome or making requests. Actual experiments need mounted configuration
+and URL files. The image does not include your workspace's `config.json`,
+`data.json`, customer files, browser cache, or reports. `.dockerignore` uses an
+allowlist; the only bundled URL is `https://example.invalid/`.
+
+The Dockerfile pins the Node/Debian base by its multi-platform digest, installs
+locked packages with `npm ci --omit=dev --ignore-scripts`, and explicitly downloads
+Puppeteer's matching Chrome during the build. Chrome's dependency manifest installs
+the required Debian libraries. Runtime browser downloads are unnecessary. Debian
+package updates are resolved at build time; this is not a bit-for-bit OS snapshot.
+
+The runtime runs as UID/GID `1000:1000`. Tini manages subprocess reaping and forwards
+signals to Node, which closes Chrome and finalizes reports. Temporary browser
+profiles and XDG configuration/cache files use `/tmp`; application files and the
+managed browser can remain on a read-only filesystem. No inbound ports are needed.
+
+### Compose
+
+From the repository directory, create the output directory and build:
+
+```console
+mkdir reports
+docker compose build
+docker compose run --rm traffic-bot --validate
+```
+
+For an engagement, select your ignored local files (bash/zsh example):
+
+```bash
+CONFIG_FILE=./config.local.json URLS_FILE=./data.local.json \
+LOCAL_UID="$(id -u)" LOCAL_GID="$(id -g)" \
+docker compose run --rm traffic-bot --session-mode isolated --iterations 3
+```
+
+The input files must already exist. `CONFIG_FILE` and `URLS_FILE` default to the
+repository's example files; `REPORTS_DIR` defaults to `./reports`. Bind mounts are
+read-only for inputs and writable for reports. Compose passes their container
+paths through the tool's environment settings, so additional CLI options retain
+those mounted inputs. Relative paths in a mounted JSON file resolve inside
+`/config`; mount any additional files it references explicitly.
+
+On Linux, set `LOCAL_UID`/`LOCAL_GID` to the host account that owns the report
+directory, as above, or make it writable by UID/GID 1000. These values configure
+the container user; they are not tool settings. Docker Desktop handles shared
+filesystem permissions differently, so use the defaults or your local IDs as
+appropriate. Compose never changes host ownership or permissions automatically.
+
+Compose enables Chrome's sandbox, requests `SYS_ADMIN`, uses a read-only root
+filesystem, allocates a 1 GiB temporary filesystem and shared memory, and gives
+shutdown 45 seconds. The image defaults to headless mode and does not include a
+graphical desktop.
+
+### Plain Docker
+
+The equivalent explicit mounts are:
+
+```bash
+docker run --rm --name traffic-bot-lab --stop-timeout 45 \
+  --user "$(id -u):$(id -g)" \
+  --cap-add SYS_ADMIN --shm-size=1g \
+  --read-only --tmpfs /tmp:rw,size=1g \
+  --mount "type=bind,source=$(pwd)/config.local.json,target=/config/config.json,readonly" \
+  --mount "type=bind,source=$(pwd)/data.local.json,target=/config/data.json,readonly" \
+  --mount "type=bind,source=$(pwd)/reports,target=/reports" \
+  traffic-bot:local \
+  --config /config/config.json --urls-file /config/data.json --report /reports/run.json
+```
+
+Chrome sandboxing remains enabled. `SYS_ADMIN` permits the sandbox's namespace
+operations under Docker's default isolation policy; it is a broad capability.
+This runtime requirement follows [Puppeteer's Docker guidance](https://pptr.dev/guides/docker).
+If your platform disallows it, establish a compatible sandbox policy before using
+this recipe. Validation and help commands do not launch Chrome and need no added
+capability. Tini is already inside the image, so `docker run --init` is optional.
+
+Use Ctrl+C for a foreground run, or `docker stop --time 45 traffic-bot-lab` from
+another terminal. For a service started with `docker compose up`, use
+`docker compose stop --timeout 45 traffic-bot`. Allow the stop timeout to cover
+`launchTimeoutMs` plus `shutdownTimeoutMs` and time for the final report write;
+a stop during launch must wait for launch to settle. The 45-second default covers
+the bundled 30-second launch and 5-second cleanup deadlines with a margin. Exit status 143
+indicates handled SIGTERM. Compose has no automatic restart policy; choose the
+iteration controls explicitly for repeated runs.
+
+A target at `localhost` refers to the container itself. Use a reachable hostname
+on your Docker network, or Docker Desktop's `host.docker.internal` for a host
+fixture where supported. The image supports `linux/amd64` and `linux/arm64`;
+other architectures fail the build early. Native builds/tests are preferred over
+emulating Chrome across architectures.
+
+## Continuous integration
+
+`.github/workflows/ci.yml` runs on pull requests, pushes to `main`, and manual
+workflow dispatch. It uses read-only repository permissions and SHA-pinned actions.
+It builds and tests locally within the runner; it does not publish an image or
+deploy anything.
+
+The fast checks perform clean installs, validate the example configuration, and
+run unit/configuration/lifecycle/report tests on minimum Node 22.12.0 on Linux
+and the pinned Node version on Linux and Windows. The POSIX process-signal test
+is skipped on Windows, where `process.kill` has different semantics. A production
+dependency audit on the pinned Linux job fails for high/critical advisories.
+
+Container jobs run natively on Linux amd64 and arm64. They build the runtime and
+`checks` targets, verify the non-root user and pinned Node version, exercise the
+packaged entry point, and run unit plus real-Chrome integration checks. A runtime
+smoke check mounts temporary inputs/reports and verifies shutdown through Tini
+using `docker stop`. Test
+containers have external networking disabled; their fixture server uses loopback.
+Builds and dependency/advisory downloads still require internet access.
+
+To reproduce the container checks locally:
+
+```console
+docker build --target checks -t traffic-bot:checks .
+docker run --rm --network none --read-only --tmpfs /tmp:rw,size=1g --entrypoint /usr/bin/tini traffic-bot:checks -- node --test
+docker run --rm --network none --cap-add SYS_ADMIN --read-only --tmpfs /tmp:rw,size=1g --shm-size=1g --entrypoint /usr/bin/tini traffic-bot:checks -- node --test integration/browser.smoke.js
+node integration/container.smoke.js
+```
+
+The runtime smoke check expects the previously built `traffic-bot:local` image;
+set `CONTAINER_IMAGE` to test another local tag. It creates and removes only its
+own temporary containers/files and uses an isolated fixture network namespace.
+
+The `checks` target shares the runtime's application, browser, dependencies, and
+user and adds test fixtures. The default `runtime` target excludes those fixtures.
+When updating Node, update the Dockerfile base digest/comment and `.node-version`
+together; CI checks that the image's actual Node version matches the file.
+Updating Puppeteer and regenerating the lockfile automatically changes the Chrome
+version installed by the next image build.
 
 ## Checks and dependency security
 

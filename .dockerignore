@@ -1,0 +1,19 @@
+# Allowlist: customer files, reports, .env, browser caches, and host modules never enter the context.
+**
+!Dockerfile
+!.dockerignore
+!package.json
+!package-lock.json
+!app.js
+!configuration.js
+!criteria.js
+!reporting.js
+!index.js
+!container/
+!container/config.json
+!container/data.json
+!LICENSE
+!test/
+!test/*.js
+!integration/
+!integration/browser.smoke.js

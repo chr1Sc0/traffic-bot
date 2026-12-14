@@ -235,7 +235,8 @@ test('CLI returns failure status for continued visit failures and cleanup errors
   }
 });
 
-test('CLI turns SIGINT and SIGTERM into cancellation and conventional exit codes', { timeout: 5000 }, () => {
+test('CLI turns SIGINT and SIGTERM into cancellation and conventional exit codes', { timeout: 5000,
+  skip: process.platform === 'win32' ? 'Windows process.kill does not deliver POSIX shutdown signals' : false }, () => {
   const appPath = require.resolve('../app');
   const entrypoint = require.resolve('../index');
   for (const [signal, status] of [['SIGINT', 130], ['SIGTERM', 143]]) {
