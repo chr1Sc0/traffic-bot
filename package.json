@@ -26,9 +26,9 @@
   },
   "homepage": "https://github.com/chr1Sc0/traffic-bot7#readme",
   "dependencies": {
-    "puppeteer": "25.13.0",
+    "puppeteer": "26.2.0",
     "puppeteer-extra": "3.3.6",
-    "puppeteer-extra-plugin-stealth": "^2.11.2"
+    "puppeteer-extra-plugin-stealth": "2.11.2"
   },
   "overrides": {
     "glob": "^14.0.9",

@@ -510,7 +510,7 @@ Puppeteer cache directory, set `PUPPETEER_CACHE_DIR` for both browser installati
 and the test command. The integration suite verifies real cookies/local-storage
 isolation, selector/response criteria, redirects, JSON reports, and CLI interruption.
 
-Puppeteer 25 removes the vulnerable `extract-zip`, FTP proxy, and `js-yaml` chains.
+Puppeteer 25 and later remove the vulnerable `extract-zip`, FTP proxy, and `js-yaml` chains.
 Removing Forever eliminates its legacy watcher/configuration chains. The Glob 14
 override fixes GHSA-c6wh-w8c3-cv3g; legacy Rimraf callers support existing literal
 directories, including temporary browser profiles, but wildcard deletion through
