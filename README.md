@@ -51,7 +51,9 @@ All supplied settings are checked, including overridden values. No coercion of
 JSON strings such as `"false"` to booleans is performed.
 
 The default files are `config.json` and `data.json` beside the tool, independently
-of the working directory. Select different files explicitly:
+of the working directory. The bundled `config.json` is an empty object, so every
+setting takes the default from the table below. Add only the keys you want to change.
+Select different files explicitly:
 
 ```console
 npm start -- --config config.local.json --urls-file data.local.json --validate
@@ -111,6 +113,15 @@ Boolean CLI options support negation, such as `--no-stealth`, `--no-debug`, and
 sources. `--debug` is shorthand for a visible browser with DevTools; `--no-debug`
 selects headless mode without DevTools. Explicit `headless`/`devtools` settings in
 the same source override that shorthand. DevTools requires headless mode disabled.
+
+### Stealth plugin
+
+`stealth` is on by default and stays on by default. The plugin hides common signs
+of an automated browser, so analytics tools record the visits as they would record
+a real visitor. That is the purpose of this tool in a lab or a consented PoC. Note
+that `puppeteer-extra` and `puppeteer-extra-plugin-stealth` have had no release
+since 2023. Both are pinned to exact versions and checked by the real Chrome tests
+in CI. Run with `--no-stealth` to see whether a problem comes from the plugin.
 
 Time values are integer milliseconds up to 2147483647. Launch, navigation, and
 cleanup/criteria timeouts must be positive; other delays may be zero. `iterations` accepts
