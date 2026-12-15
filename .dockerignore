@@ -9,6 +9,8 @@
 !criteria.js
 !reporting.js
 !scroll.js
+!outcomes.js
+!errors.js
 !index.js
 !container/
 !container/config.json
