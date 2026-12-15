@@ -492,8 +492,15 @@ version installed by the next image build.
 
 ```console
 npm test
+npm run lint
+npm run format:check
 npm audit
 ```
+
+ESLint checks correctness and Prettier owns layout. Run `npm run format` to
+reformat before committing. Both need Node 22.13 or newer; CI runs them on the
+pinned Node version. To hide the one-time formatting commit from `git blame`, run
+`git config blame.ignoreRevsFile .git-blame-ignore-revs` once.
 
 Tests use fake browsers and temporary files and send no traffic to external targets.
 They cover configuration, precedence, CLI options, criteria, session/context cleanup,

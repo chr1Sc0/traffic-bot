@@ -46,6 +46,11 @@ jobs:
         run: npm start -- --validate
       - name: Unit, configuration, lifecycle, and report checks
         run: npm test
+      - name: Lint and formatting checks
+        if: matrix.name == 'Pinned Node on Linux'
+        run: |
+          npm run lint
+          npm run format:check
       - name: Audit production dependencies
         if: matrix.name == 'Pinned Node on Linux'
         run: npm audit --omit=dev --audit-level=high

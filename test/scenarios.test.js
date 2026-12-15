@@ -7,13 +7,20 @@ const fsp = require('node:fs/promises');
 const path = require('node:path');
 const os = require('node:os');
 const { spawnSync } = require('node:child_process');
-const { setTimeout: sleep } = require('node:timers/promises');
 const Bot = require('../app');
 const { validateUrls, resolveConfig, loadConfiguration } = require('../configuration');
 const { redactUrl, redactText } = require('../reporting');
 
-function fixture({ urls = ['https://example.invalid/'], config = {}, status = 200,
-  navigate, selector, pageClose, contextClose, browserClose } = {}) {
+function fixture({
+  urls = ['https://example.invalid/'],
+  config = {},
+  status = 200,
+  navigate,
+  selector,
+  pageClose,
+  contextClose,
+  browserClose
+} = {}) {
   const pages = [];
   const events = [];
   const logs = [];
@@ -27,25 +34,45 @@ function fixture({ urls = ['https://example.invalid/'], config = {}, status = 20
     };
     page.evaluate = async () => ({ atBottom: true, height: 100 });
     page.waitForSelector = selector ?? (async () => ({ async dispose() {} }));
-    page.close = async () => { events.push('page.close'); if (pageClose) await pageClose(page); };
+    page.close = async () => {
+      events.push('page.close');
+      if (pageClose) await pageClose(page);
+    };
     pages.push(page);
     return page;
   }
   const browser = {
-    async newPage() { events.push('shared.page'); return newPage(); },
+    async newPage() {
+      events.push('shared.page');
+      return newPage();
+    },
     async createBrowserContext() {
       events.push('context.create');
       return {
-        async newPage() { events.push('isolated.page'); return newPage(); },
-        async close() { events.push('context.close'); if (contextClose) await contextClose(); }
+        async newPage() {
+          events.push('isolated.page');
+          return newPage();
+        },
+        async close() {
+          events.push('context.close');
+          if (contextClose) await contextClose();
+        }
       };
     },
-    async version() { return 'Chrome/test-version'; },
-    async close() { events.push('browser.close'); if (browserClose) await browserClose(pages); }
+    async version() {
+      return 'Chrome/test-version';
+    },
+    async close() {
+      events.push('browser.close');
+      if (browserClose) await browserClose(pages);
+    }
   };
-  const bot = new Bot({ config: { waitTime: 0, scrollPauseMs: 0, criteriaTimeoutMs: 20, ...config }, urls,
+  const bot = new Bot({
+    config: { waitTime: 0, scrollPauseMs: 0, criteriaTimeoutMs: 20, ...config },
+    urls,
     launch: async () => browser,
-    logger: { log: value => logs.push(value), error: value => logs.push(value) } });
+    logger: { log: value => logs.push(value), error: value => logs.push(value) }
+  });
   return { bot, browser, pages, events, logs };
 }
 
@@ -55,7 +82,9 @@ function reportPath(t) {
   return path.join(directory, 'report.json');
 }
 
-function response(url, status) { return { url: () => url, status: () => status }; }
+function response(url, status) {
+  return { url: () => url, status: () => status };
+}
 
 test('navigation-only entries record HTTP errors without claiming criteria success', async () => {
   const f = fixture({ status: 404 });
@@ -72,24 +101,40 @@ test('navigation-only entries record HTTP errors without claiming criteria succe
 });
 
 test('an expected 403 block response is verified success', async () => {
-  const f = fixture({ status: 403, urls: [{ url: 'https://example.invalid/', expect: { status: 403 } }] });
+  const f = fixture({
+    status: 403,
+    urls: [{ url: 'https://example.invalid/', expect: { status: 403 } }]
+  });
   const report = await f.bot.run();
   assert.equal(report.visits[0].outcome, 'criteria_satisfied');
   assert.equal(report.summary.criteriaSatisfied, 1);
-  assert.deepEqual(report.visits[0].criteria, [{ type: 'http_status', outcome: 'passed', expected: 403, observed: 403 }]);
+  assert.deepEqual(report.visits[0].criteria, [
+    { type: 'http_status', outcome: 'passed', expected: 403, observed: 403 }
+  ]);
 });
 
 test('all configured criteria must pass and early responses are captured before navigation completes', async () => {
   let visibleOptions;
-  const f = fixture({ urls: [{ url: 'https://example.invalid/', expect: {
-    status: 200, selector: '#ready', response: { urlIncludes: '/beacon', status: 204 }
-  } }], navigate(page) {
-    page.emit('response', response('https://analytics.invalid/beacon?token=beacon-secret', 204));
-  }, selector: async (selector, options) => {
-    assert.equal(selector, '#ready');
-    visibleOptions = options;
-    return { async dispose() {} };
-  } });
+  const f = fixture({
+    urls: [
+      {
+        url: 'https://example.invalid/',
+        expect: {
+          status: 200,
+          selector: '#ready',
+          response: { urlIncludes: '/beacon', status: 204 }
+        }
+      }
+    ],
+    navigate(page) {
+      page.emit('response', response('https://analytics.invalid/beacon?token=beacon-secret', 204));
+    },
+    selector: async (selector, options) => {
+      assert.equal(selector, '#ready');
+      visibleOptions = options;
+      return { async dispose() {} };
+    }
+  });
   const report = await f.bot.run();
   assert.equal(report.visits[0].criteria.length, 3);
   assert.equal(report.summary.criteriaSatisfied, 1);
@@ -101,8 +146,13 @@ test('all configured criteria must pass and early responses are captured before 
 
 test('a status mismatch fails fast and leaves a complete partial report', async t => {
   const filename = reportPath(t);
-  const f = fixture({ urls: [{ url: 'https://example.invalid/', expect: { status: 403 } }, 'https://example.invalid/next'],
-    config: { reportFile: filename } });
+  const f = fixture({
+    urls: [
+      { url: 'https://example.invalid/', expect: { status: 403 } },
+      'https://example.invalid/next'
+    ],
+    config: { reportFile: filename }
+  });
   await assert.rejects(f.bot.run(), error => {
     assert.equal(error.report.status, 'failed');
     assert.equal(error.report.visits[0].outcome, 'criteria_failed');
@@ -119,8 +169,13 @@ test('a status mismatch fails fast and leaves a complete partial report', async 
 });
 
 test('continueOnError records criterion failures and continues without retrying', async () => {
-  const f = fixture({ urls: [{ url: 'https://example.invalid/', expect: { status: 403 } }, 'https://example.invalid/next'],
-    config: { continueOnError: true } });
+  const f = fixture({
+    urls: [
+      { url: 'https://example.invalid/', expect: { status: 403 } },
+      'https://example.invalid/next'
+    ],
+    config: { continueOnError: true }
+  });
   const report = await f.bot.run();
   assert.equal(report.status, 'failed');
   assert.equal(report.summary.failed, 1);
@@ -130,8 +185,14 @@ test('continueOnError records criterion failures and continues without retrying'
 });
 
 test('selector timeout is distinguished from navigation failure', async () => {
-  const f = fixture({ urls: [{ url: 'https://example.invalid/', expect: { selector: '#missing' } }],
-    selector: async () => { const error = new Error('not visible'); error.name = 'TimeoutError'; throw error; } });
+  const f = fixture({
+    urls: [{ url: 'https://example.invalid/', expect: { selector: '#missing' } }],
+    selector: async () => {
+      const error = new Error('not visible');
+      error.name = 'TimeoutError';
+      throw error;
+    }
+  });
   await assert.rejects(f.bot.run(), error => {
     const visit = error.report.visits[0];
     assert.equal(visit.outcome, 'criteria_timeout');
@@ -142,8 +203,17 @@ test('selector timeout is distinguished from navigation failure', async () => {
 });
 
 test('response with the wrong status cannot satisfy the network criterion', async () => {
-  const f = fixture({ urls: [{ url: 'https://example.invalid/', expect: { response: { urlIncludes: '/beacon', status: 204 } } }],
-    navigate(page) { page.emit('response', response('https://analytics.invalid/beacon', 500)); } });
+  const f = fixture({
+    urls: [
+      {
+        url: 'https://example.invalid/',
+        expect: { response: { urlIncludes: '/beacon', status: 204 } }
+      }
+    ],
+    navigate(page) {
+      page.emit('response', response('https://analytics.invalid/beacon', 500));
+    }
+  });
   await assert.rejects(f.bot.run(), error => {
     assert.equal(error.report.visits[0].outcome, 'criteria_timeout');
     assert.equal(f.pages[0].listenerCount('response'), 0);
@@ -152,8 +222,12 @@ test('response with the wrong status cannot satisfy the network criterion', asyn
 });
 
 test('selector evaluation errors are recorded without echoing browser error secrets', async () => {
-  const f = fixture({ urls: [{ url: 'https://example.invalid/', expect: { selector: '#ready' } }],
-    selector: async () => { throw new Error('engine secret that must not be logged'); } });
+  const f = fixture({
+    urls: [{ url: 'https://example.invalid/', expect: { selector: '#ready' } }],
+    selector: async () => {
+      throw new Error('engine secret that must not be logged');
+    }
+  });
   await assert.rejects(f.bot.run(), error => {
     assert.equal(error.report.visits[0].error.category, 'criteria_error');
     assert.ok(!JSON.stringify(error.report).includes('engine secret'));
@@ -165,13 +239,28 @@ test('isolated mode creates and closes a fresh context for every visit', async (
   const f = fixture({ config: { sessionMode: 'isolated', iterations: 2 } });
   const report = await f.bot.run();
   assert.equal(report.summary.succeeded, 2);
-  assert.deepEqual(f.events, ['context.create', 'isolated.page', 'goto', 'page.close', 'context.close',
-    'context.create', 'isolated.page', 'goto', 'page.close', 'context.close', 'browser.close']);
+  assert.deepEqual(f.events, [
+    'context.create',
+    'isolated.page',
+    'goto',
+    'page.close',
+    'context.close',
+    'context.create',
+    'isolated.page',
+    'goto',
+    'page.close',
+    'context.close',
+    'browser.close'
+  ]);
 });
 
 test('page cleanup failure still closes the isolated context and stops even with continueOnError', async () => {
-  const f = fixture({ config: { sessionMode: 'isolated', continueOnError: true, iterations: 2 },
-    pageClose: async () => { throw new Error('page close failed'); } });
+  const f = fixture({
+    config: { sessionMode: 'isolated', continueOnError: true, iterations: 2 },
+    pageClose: async () => {
+      throw new Error('page close failed');
+    }
+  });
   await assert.rejects(f.bot.run(), error => {
     assert.equal(error.report.visits[0].error.category, 'cleanup_error');
     return true;
@@ -181,17 +270,34 @@ test('page cleanup failure still closes the isolated context and stops even with
 });
 
 test('context cleanup failure is a fatal lifecycle error', async () => {
-  const f = fixture({ config: { sessionMode: 'isolated' }, contextClose: async () => { throw new Error('context close failed'); } });
-  await assert.rejects(f.bot.run(), error => error.report.visits[0].error.category === 'cleanup_error');
+  const f = fixture({
+    config: { sessionMode: 'isolated' },
+    contextClose: async () => {
+      throw new Error('context close failed');
+    }
+  });
+  await assert.rejects(
+    f.bot.run(),
+    error => error.report.visits[0].error.category === 'cleanup_error'
+  );
   assert.equal(f.events.at(-1), 'browser.close');
 });
 
 test('interruption cancels criteria waits and writes partial results', async t => {
   const controller = new AbortController();
   const filename = reportPath(t);
-  const f = fixture({ config: { reportFile: filename, criteriaTimeoutMs: 60000, sessionMode: 'isolated' },
-    urls: [{ url: 'https://example.invalid/', expect: { status: 200, response: { urlIncludes: '/never' } } }],
-    navigate() { setTimeout(() => controller.abort(), 20); } });
+  const f = fixture({
+    config: { reportFile: filename, criteriaTimeoutMs: 60000, sessionMode: 'isolated' },
+    urls: [
+      {
+        url: 'https://example.invalid/',
+        expect: { status: 200, response: { urlIncludes: '/never' } }
+      }
+    ],
+    navigate() {
+      setTimeout(() => controller.abort(), 20);
+    }
+  });
   const report = await f.bot.run({ signal: controller.signal });
   assert.equal(report.status, 'interrupted');
   assert.equal(report.summary.interrupted, true);
@@ -207,7 +313,9 @@ test('interruption cancels criteria waits and writes partial results', async t =
 test('launch failure still writes report metadata and a categorized error', async t => {
   const filename = reportPath(t);
   const f = fixture({ config: { reportFile: filename } });
-  f.bot.launch = async () => { throw new Error('could not start Chrome'); };
+  f.bot.launch = async () => {
+    throw new Error('could not start Chrome');
+  };
   await assert.rejects(f.bot.run(), error => {
     assert.equal(error.report.errors[0].category, 'browser_launch_error');
     return true;
@@ -230,18 +338,23 @@ test('visit retention is bounded while aggregate counts cover the entire run', a
 test('report checkpoints are valid JSON before the next visit starts', async t => {
   const filename = reportPath(t);
   let calls = 0;
-  const f = fixture({ config: { iterations: 2, reportFile: filename }, navigate() {
-    const disk = JSON.parse(fs.readFileSync(filename, 'utf8'));
-    assert.equal(disk.status, 'running');
-    assert.equal(disk.visits.length, calls++);
-  } });
+  const f = fixture({
+    config: { iterations: 2, reportFile: filename },
+    navigate() {
+      const disk = JSON.parse(fs.readFileSync(filename, 'utf8'));
+      assert.equal(disk.status, 'running');
+      assert.equal(disk.visits.length, calls++);
+    }
+  });
   await f.bot.run();
   assert.equal(JSON.parse(fs.readFileSync(filename, 'utf8')).status, 'completed');
 });
 
 test('report write failure fails before launching and removes temporary files', async t => {
   const filename = reportPath(t);
-  t.mock.method(fsp, 'rename', async () => { throw new Error('disk write failed'); });
+  t.mock.method(fsp, 'rename', async () => {
+    throw new Error('disk write failed');
+  });
   const f = fixture({ config: { reportFile: filename } });
   f.bot.launch = async () => assert.fail('must not launch');
   await assert.rejects(f.bot.run(), error => {
@@ -254,43 +367,83 @@ test('report write failure fails before launching and removes temporary files', 
 
 test('reports and logs redact URLs, credentials, query values, fragments, and browser error URLs', async t => {
   const filename = reportPath(t);
-  const f = fixture({ config: { reportFile: filename, logging: true },
+  const f = fixture({
+    config: { reportFile: filename, logging: true },
     urls: ['https://example.invalid/?password=target-secret&custom=opaque-secret'],
-    navigate() { throw new Error('failed https://user:credential-secret@example.invalid/?access_token=error-secret'); } });
+    navigate() {
+      throw new Error(
+        'failed https://user:credential-secret@example.invalid/?access_token=error-secret'
+      );
+    }
+  });
   await assert.rejects(f.bot.run());
   const output = fs.readFileSync(filename, 'utf8') + f.logs.join('\n');
-  for (const secret of ['target-secret', 'opaque-secret', 'credential-secret', 'error-secret', 'redirect-secret', 'fragment-secret']) {
+  for (const secret of [
+    'target-secret',
+    'opaque-secret',
+    'credential-secret',
+    'error-secret',
+    'redirect-secret',
+    'fragment-secret'
+  ]) {
     assert.ok(!output.includes(secret), secret);
   }
-  assert.equal(redactUrl('https://user:pass@example.invalid/?custom=hidden#secret'), 'https://example.invalid/?custom=REDACTED#REDACTED');
+  assert.equal(
+    redactUrl('https://user:pass@example.invalid/?custom=hidden#secret'),
+    'https://example.invalid/?custom=REDACTED#REDACTED'
+  );
   assert.ok(!redactText('selector a[href="/beacon?custom=hidden"]').includes('hidden'));
-  assert.ok(!redactText('Bearer confidential token=private password="secret"').includes('confidential'));
+  assert.ok(
+    !redactText('Bearer confidential token=private password="secret"').includes('confidential')
+  );
 });
 
 test('metadata omits raw browser arguments and customer file locations', async () => {
-  const report = await fixture({ config: { browserArgs: ['--proxy-server=https://user:secret@example.invalid'] } }).bot.run();
+  const report = await fixture({
+    config: { browserArgs: ['--proxy-server=https://user:secret@example.invalid'] }
+  }).bot.run();
   assert.ok(!JSON.stringify(report).includes('proxy-server'));
   assert.ok(!Object.hasOwn(report.settings, 'urlsFile'));
 });
 
 test('validates structured visits, all criteria, session modes, and report paths', t => {
-  const valid = [{ url: 'https://example.invalid', expect: { status: 403, selector: '#challenge', response: { urlIncludes: '/beacon', status: 204 } } }];
+  const valid = [
+    {
+      url: 'https://example.invalid',
+      expect: {
+        status: 403,
+        selector: '#challenge',
+        response: { urlIncludes: '/beacon', status: 204 }
+      }
+    }
+  ];
   assert.deepEqual(validateUrls(valid), valid);
   for (const entry of [
-    { url: 'https://example.invalid', typo: true }, { url: 'https://example.invalid', expect: {} },
+    { url: 'https://example.invalid', typo: true },
+    { url: 'https://example.invalid', expect: {} },
     { url: 'https://example.invalid', expect: { status: '200' } },
     { url: 'https://example.invalid', expect: { status: 600 } },
     { url: 'https://example.invalid', expect: { selector: ' ' } },
     { url: 'https://example.invalid', expect: { response: { urlIncludes: '' } } },
-    { url: 'https://example.invalid', expect: { response: { urlIncludes: '/beacon', status: 99 } } },
+    {
+      url: 'https://example.invalid',
+      expect: { response: { urlIncludes: '/beacon', status: 99 } }
+    },
     { url: 'https://example.invalid', expect: { unknown: true } }
-  ]) assert.throws(() => validateUrls([entry]));
+  ])
+    assert.throws(() => validateUrls([entry]));
   assert.throws(() => resolveConfig({ file: { sessionMode: 'private' } }), /shared or isolated/);
   assert.throws(() => resolveConfig({ file: { criteriaTimeoutMs: 0 } }), /integer/);
   assert.throws(() => resolveConfig({ file: { reportMaxVisits: 0 } }), /integer/);
   const filename = reportPath(t);
-  assert.throws(() => resolveConfig({ file: { reportFile: filename, urlsFile: filename } }), /overwrite/);
-  assert.throws(() => resolveConfig({ file: { reportFile: path.join(filename, 'missing', 'report.json') } }), /writable parent/);
+  assert.throws(
+    () => resolveConfig({ file: { reportFile: filename, urlsFile: filename } }),
+    /overwrite/
+  );
+  assert.throws(
+    () => resolveConfig({ file: { reportFile: path.join(filename, 'missing', 'report.json') } }),
+    /writable parent/
+  );
 });
 
 test('CLI selects session/report settings and validate mode does not create report files', t => {
@@ -299,22 +452,37 @@ test('CLI selects session/report settings and validate mode does not create repo
   const urlsFile = path.join(path.dirname(filename), 'urls.json');
   fs.writeFileSync(configFile, JSON.stringify({ urlsFile: 'urls.json', sessionMode: 'shared' }));
   fs.writeFileSync(urlsFile, JSON.stringify({ urls: ['https://example.invalid/'] }));
-  const loaded = loadConfiguration({ args: ['--config', configFile, '--session-mode', 'isolated', '--report', filename], env: {} });
+  const loaded = loadConfiguration({
+    args: ['--config', configFile, '--session-mode', 'isolated', '--report', filename],
+    env: {}
+  });
   assert.equal(loaded.config.sessionMode, 'isolated');
   assert.equal(loaded.config.reportFile, filename);
-  const result = spawnSync(process.execPath, [require.resolve('../index'), '--config', configFile, '--report', filename, '--validate'],
-    { encoding: 'utf8', timeout: 5000 });
+  const result = spawnSync(
+    process.execPath,
+    [require.resolve('../index'), '--config', configFile, '--report', filename, '--validate'],
+    { encoding: 'utf8', timeout: 5000 }
+  );
   assert.equal(result.status, 0, result.stderr);
   assert.equal(fs.existsSync(filename), false);
-  assert.throws(() => loadConfiguration({ args: ['--config', configFile, '--report', configFile], env: {} }), /overwrite/);
+  assert.throws(
+    () => loadConfiguration({ args: ['--config', configFile, '--report', configFile], env: {} }),
+    /overwrite/
+  );
 });
 
 test('browser-owned interruption does not report a second page-close attempt as failure', async () => {
   const controller = new AbortController();
-  const f = fixture({ config: { criteriaTimeoutMs: 60000 },
+  const f = fixture({
+    config: { criteriaTimeoutMs: 60000 },
     urls: [{ url: 'https://example.invalid/', expect: { response: { urlIncludes: '/never' } } }],
-    navigate() { setTimeout(() => controller.abort(), 20); },
-    pageClose() { throw new Error('Protocol error (Target.closeTarget): No target with given id found'); } });
+    navigate() {
+      setTimeout(() => controller.abort(), 20);
+    },
+    pageClose() {
+      throw new Error('Protocol error (Target.closeTarget): No target with given id found');
+    }
+  });
   const report = await f.bot.run({ signal: controller.signal });
   assert.equal(report.status, 'interrupted');
   assert.equal(report.visits[0].outcome, 'interrupted');
@@ -330,8 +498,12 @@ test('custom AbortSignal reasons still produce interrupted reports', async () =>
     assert.equal((await f.bot.run({ signal: controller.signal })).status, 'interrupted');
   }
   const controller = new AbortController();
-  const f = fixture({ config: { criteriaTimeoutMs: 60000 },
+  const f = fixture({
+    config: { criteriaTimeoutMs: 60000 },
     urls: [{ url: 'https://example.invalid/', expect: { response: { urlIncludes: '/never' } } }],
-    navigate() { setTimeout(() => controller.abort('operator stop'), 20); } });
+    navigate() {
+      setTimeout(() => controller.abort('operator stop'), 20);
+    }
+  });
   assert.equal((await f.bot.run({ signal: controller.signal })).visits[0].outcome, 'interrupted');
 });
