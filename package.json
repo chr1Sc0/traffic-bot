@@ -11,7 +11,10 @@
   "scripts": {
     "start": "node index.js",
     "test": "node --test",
-    "test:browser": "node --test integration/browser.smoke.js"
+    "test:browser": "node --test integration/browser.smoke.js",
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "format:check": "prettier --check ."
   },
   "repository": {
     "type": "git",
@@ -33,5 +36,11 @@
   "overrides": {
     "glob": "^14.0.9",
     "ws": "^8.23.2"
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "eslint": "10.17.0",
+    "globals": "17.15.0",
+    "prettier": "3.10.3"
   }
 }
