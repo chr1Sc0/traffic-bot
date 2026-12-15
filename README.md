@@ -84,6 +84,8 @@ A minimal configuration file can be `{}`. For example:
 | `continueOnError` | `false` | `--continue-on-error` |
 | `shutdownTimeoutMs` | `5000` | `--shutdown-timeout-ms MS` |
 | `waitTime` | `500` | `--wait-ms MS` |
+| `scrollPauseMs` | `250` | `--scroll-pause-ms MS` |
+| `scrollMaxSteps` | `100` | `--scroll-max-steps N` |
 | `logging` | `false` | `--logging` |
 | `debug` | `false` | `--debug` |
 | `headless` | `true` | `--headless` |
@@ -223,6 +225,21 @@ outcomes are `passed`, `failed`, `timed_out`, `error`, or `interrupted`. When se
 fail, all completed checks remain in the report. Navigation and verified-criteria
 counts are shown separately in the terminal.
 
+## Scrolling
+
+After navigation, the bot scrolls down one viewport at a time. It pauses for
+`scrollPauseMs` after each step, so lazy-loaded content, scroll-depth analytics
+and visibility observers have time to react. Scrolling ends when the bottom of the
+page stays in place for one full pause, which means no new content arrived. Then
+the `waitTime` dwell starts.
+
+`scrollMaxSteps` bounds the scroll for pages that grow without end, such as an
+infinite feed. Each visit records `scroll.steps` and `scroll.reachedEnd` in the
+report; `reachedEnd: false` means the step limit stopped the scroll. A pause of
+`0` scrolls as fast as the browser responds, which can miss lazy content. Raise the
+pause for slow pages. The worst-case scroll time per visit is roughly
+`scrollMaxSteps` times `scrollPauseMs`.
+
 ## Session modes
 
 `shared` is the default: all pages and passes use the browser's default context,
@@ -261,7 +278,8 @@ Each report contains:
 - `summary`: completed iterations, succeeded/failed visits, interruption state,
   total completed navigations, and visits satisfying explicit criteria.
 - `visits`: iteration/index, redacted requested/final URLs, HTTP status, navigation
-  and total duration, outcome, criteria results, and categorized errors.
+  and total duration, scroll steps and whether the page end was reached, outcome,
+  criteria results, and categorized errors.
 - `errors`: fatal run/cleanup/report errors; `omittedVisits`: number of older visit
   details discarded by the retention limit.
 

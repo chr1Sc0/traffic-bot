@@ -25,7 +25,7 @@ function fixture({ urls = ['https://example.invalid/'], config = {}, status = 20
       if (navigate) await navigate(page, url);
       return { status: () => status };
     };
-    page.evaluate = async () => 100;
+    page.evaluate = async () => ({ atBottom: true, height: 100 });
     page.waitForSelector = selector ?? (async () => ({ async dispose() {} }));
     page.close = async () => { events.push('page.close'); if (pageClose) await pageClose(page); };
     pages.push(page);
@@ -43,7 +43,7 @@ function fixture({ urls = ['https://example.invalid/'], config = {}, status = 20
     async version() { return 'Chrome/test-version'; },
     async close() { events.push('browser.close'); if (browserClose) await browserClose(pages); }
   };
-  const bot = new Bot({ config: { waitTime: 0, criteriaTimeoutMs: 20, ...config }, urls,
+  const bot = new Bot({ config: { waitTime: 0, scrollPauseMs: 0, criteriaTimeoutMs: 20, ...config }, urls,
     launch: async () => browser,
     logger: { log: value => logs.push(value), error: value => logs.push(value) } });
   return { bot, browser, pages, events, logs };

@@ -30,6 +30,18 @@ test('real Chrome: criteria, session isolation, redacted reports, and CLI shutdo
         const returning = document.cookie.includes('visitor=lab') || localStorage.getItem('visitor') === 'lab';
         document.body.id = returning ? 'returning' : 'new';
       </script></body>`);
+    } else if (url.pathname === '/lazy') {
+      // Infinite-scroll style page: a new block arrives 150 ms after the reader hits the bottom.
+      response.end(`<!doctype html><body style="margin:0"><script>
+        let count = 0, pending = false;
+        const add = () => { const block = document.createElement('div'); block.id = 'block-' + (++count);
+          block.style.height = '2000px'; block.textContent = 'Block ' + count; document.body.appendChild(block); };
+        add();
+        addEventListener('scroll', () => {
+          if (pending || count >= 6 || innerHeight + scrollY < document.documentElement.scrollHeight - 10) return;
+          pending = true; setTimeout(() => { add(); pending = false; }, 150);
+        });
+      </script></body>`);
     } else response.end('<!doctype html><body><p id="ready">Ready</p></body>');
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -56,6 +68,13 @@ test('real Chrome: criteria, session isolation, redacted reports, and CLI shutdo
         { url: `${origin}/inspect`, expect: { selector: '#new' } }] }).run();
       assert.equal(report.summary.criteriaSatisfied, 2);
       assert.equal(report.summary.failed, 0);
+    });
+    await t.test('stepped scrolling waits for lazy content until the page stops growing', async () => {
+      const report = await new Bot({ config: { ...config, scrollPauseMs: 400 }, urls: [
+        { url: `${origin}/lazy`, expect: { selector: '#block-6' } }] }).run();
+      assert.equal(report.visits[0].outcome, 'criteria_satisfied', JSON.stringify(report.visits[0]));
+      assert.equal(report.visits[0].scroll.reachedEnd, true);
+      assert.ok(report.visits[0].scroll.steps > 6);
     });
     await t.test('visible selector and response timeouts are recorded while later visits continue', async () => {
       const report = await new Bot({ config: { ...config, continueOnError: true }, urls: [

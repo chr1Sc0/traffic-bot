@@ -11,6 +11,8 @@ const SETTINGS = {
   continueOnError: { flag: 'continue-on-error', type: 'boolean', default: false, help: 'Continue after visit errors (cleanup errors still stop)' },
   shutdownTimeoutMs: { flag: 'shutdown-timeout-ms', type: 'integer', min: 1, default: 5000, help: 'Deadline for each cleanup operation' },
   waitTime: { flag: 'wait-ms', type: 'integer', default: 500, help: 'Analytics dwell time after scrolling' },
+  scrollPauseMs: { flag: 'scroll-pause-ms', type: 'integer', default: 250, help: 'Pause after each one-viewport scroll step so lazy content can load' },
+  scrollMaxSteps: { flag: 'scroll-max-steps', type: 'integer', min: 1, default: 100, help: 'Upper bound on scroll steps per visit' },
   logging: { flag: 'logging', type: 'boolean', default: false, help: 'Log each visit' },
   debug: { flag: 'debug', type: 'boolean', default: false, help: 'Enable a visible browser and DevTools' },
   headless: { flag: 'headless', type: 'boolean', default: true, help: 'Run without a graphical session' },

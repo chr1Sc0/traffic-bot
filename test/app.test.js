@@ -18,7 +18,7 @@ function fixture(overrides = {}, config = {}) {
       events.push('newPage');
       return {
         async goto(url) { events.push(url); },
-        async evaluate() { return 100; },
+        async evaluate() { return { atBottom: true, height: 100 }; },
         async close() { events.push('page.close'); },
         ...overrides.page
       };
@@ -27,7 +27,7 @@ function fixture(overrides = {}, config = {}) {
     ...overrides.browser
   };
   const bot = new Bot({
-    config: { waitTime: 0, ...config },
+    config: { waitTime: 0, scrollPauseMs: 0, ...config },
     urls: ['https://example.invalid/a', 'https://example.invalid/b'],
     launch: overrides.launch ?? (async () => browser),
     logger: { log() {}, error(message) { errors.push(message); } }

@@ -2,6 +2,7 @@
 const { setTimeout: sleep } = require('node:timers/promises');
 const { resolveConfig, validateUrls, loadUrls, browserOptions } = require('./configuration');
 const { observeResponse, checkCriteria } = require('./criteria');
+const { scrollPage } = require('./scroll');
 const { redactUrl, redactText, errorDetails, createReport, appendVisit, writeReport } = require('./reporting');
 
 async function launchBrowser(options, stealth) {
@@ -68,7 +69,7 @@ module.exports = class Bot {
     const started = performance.now();
     const result = { url: redactUrl(url), finalUrl: null, startedAt: new Date().toISOString(),
       finishedAt: null, durationMs: null, navigationMs: null, httpStatus: null,
-      navigationCompleted: false, outcome: 'error', criteria: [], error: null };
+      navigationCompleted: false, scroll: null, outcome: 'error', criteria: [], error: null };
     let page;
     let context;
     let observation;
@@ -91,15 +92,9 @@ module.exports = class Bot {
       result.navigationMs = Math.round(performance.now() - navigationStarted);
       result.httpStatus = response?.status() ?? null;
       stage = 'interaction';
-      // Preserve the existing scroll behavior used to trigger page analytics.
-      let previousHeight = -1;
-      for (let count = 0; count < 100; count++) {
-        signal?.throwIfAborted();
-        await page.evaluate('window.scrollTo(0, document.body.scrollHeight)');
-        const height = await page.evaluate('document.body.scrollHeight');
-        if (height === previousHeight) break;
-        previousHeight = height;
-      }
+      // Step through the page so lazy content and scroll-depth analytics can fire.
+      result.scroll = await scrollPage(page,
+        { pauseMs: this.config.scrollPauseMs, maxSteps: this.config.scrollMaxSteps }, signal);
       await sleep(this.config.waitTime, undefined, { signal });
       if (expect) {
         stage = 'criteria';

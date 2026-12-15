@@ -260,7 +260,7 @@ test('runner applies browser and navigation timeouts without changing lifecycle 
       return {
         async newPage() { return {
           async goto(url, options) { navigationOptions = options; },
-          async evaluate() { return 100; },
+          async evaluate() { return { atBottom: true, height: 100 }; },
           async close() {}
         }; },
         async close() { closed = true; }
@@ -289,7 +289,7 @@ test('runner uses its configured URL file when no inline URL list is supplied', 
   const bot = new Bot({ config: { urlsFile: f.urlsFile, waitTime: 0 }, launch: async () => ({
     async newPage() { return {
       async goto(url) { visited.push(url); },
-      async evaluate() { return 100; },
+      async evaluate() { return { atBottom: true, height: 100 }; },
       async close() {}
     }; },
     async close() {}
