@@ -40,7 +40,7 @@ function createReport(config) {
     runtime: { toolVersion: version, nodeVersion: process.version,
       platform: process.platform, architecture: process.arch, browserVersion: null },
     // An allowlist deliberately excludes raw browser arguments and customer file paths.
-    settings: Object.fromEntries(['iterations', 'intervalMs', 'continueOnError', 'waitTime',
+    settings: Object.fromEntries(['iterations', 'intervalMs', 'continueOnError', 'waitTime', 'scrollPauseMs', 'scrollMaxSteps',
       'launchTimeoutMs', 'navigationTimeoutMs', 'shutdownTimeoutMs', 'criteriaTimeoutMs',
       'sessionMode', 'stealth', 'headless', 'devtools', 'slowMo', 'viewport', 'sandbox',
       'acceptInsecureCerts', 'reportMaxVisits'].map(key => [key, config[key]])),

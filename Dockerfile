@@ -22,7 +22,7 @@ RUN case "$TARGETARCH" in amd64|arm64) ;; *) echo "Supported platforms: linux/am
     && find /var/lib/apt/lists -mindepth 1 -delete \
     && mkdir /reports \
     && chown node:node /reports
-COPY --chmod=644 app.js configuration.js criteria.js reporting.js index.js ./
+COPY --chmod=644 app.js configuration.js criteria.js reporting.js scroll.js index.js ./
 # Fixed placeholders keep customer-edited config/data files out of the image.
 COPY --chmod=644 container/config.json container/data.json ./
 COPY --chmod=644 LICENSE ./
