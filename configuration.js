@@ -166,6 +166,12 @@ const SETTINGS = {
     help: 'JSON file containing {"urls": [...]}'
   }
 };
+// Removed in 2.0.0; name the replacement for each old option so users can migrate.
+const LEGACY_BROWSER_OPTIONS =
+  'config.browserOptions was removed in 2.0.0. Move executablePath, headless, devtools, and ' +
+  'slowMo to the top level; rename defaultViewport to viewport, timeout to launchTimeoutMs, ' +
+  'args to browserArgs, and ignoreHTTPSErrors to acceptInsecureCerts. ' +
+  'See "Configuration removed in 2.0.0" in README.md.';
 const environmentName = key =>
   `TRAFFIC_BOT_${key.replace(/[A-Z]/g, letter => `_${letter}`).toUpperCase()}`;
 
@@ -292,40 +298,6 @@ function environmentSettings(env) {
   return values;
 }
 
-function legacyProfile(profile, label) {
-  object(profile, label);
-  const names = {
-    executablePath: 'executablePath',
-    headless: 'headless',
-    defaultViewport: 'viewport',
-    acceptInsecureCerts: 'acceptInsecureCerts',
-    ignoreHTTPSErrors: 'acceptInsecureCerts',
-    devtools: 'devtools',
-    slowMo: 'slowMo',
-    timeout: 'launchTimeoutMs'
-  };
-  const result = {};
-  for (const [key, value] of Object.entries(profile)) {
-    if (key === 'args') {
-      if (!Array.isArray(value) || value.some(arg => typeof arg !== 'string'))
-        throw new Error(`${label}.args must be an array of strings`);
-      result.browserArgs = [];
-      for (const arg of value) {
-        if (['--no-sandbox', '--disable-setuid-sandbox'].includes(arg)) result.sandbox = false;
-        else if (arg === '--ignore-certificate-errors') result.acceptInsecureCerts = true;
-        else result.browserArgs.push(arg);
-      }
-    } else {
-      if (!Object.hasOwn(names, key)) throw new Error(`${label}: unsupported legacy option ${key}`);
-      if (key === 'ignoreHTTPSErrors' && Object.hasOwn(profile, 'acceptInsecureCerts')) {
-        throw new Error(`${label}: use only acceptInsecureCerts, not ignoreHTTPSErrors`);
-      }
-      result[names[key]] = value;
-    }
-  }
-  return result;
-}
-
 /** Resolve to one validated flat configuration; file paths are relative to the file. */
 function resolveConfig({
   file = {},
@@ -335,32 +307,16 @@ function resolveConfig({
   cwd = process.cwd()
 } = {}) {
   object(file, 'config');
-  const { browserOptions, ...flat } = file;
-  const fromFile = validateLayer(flat, 'config', baseDir);
-  const fromEnv = validateLayer(environmentSettings(env), 'environment', cwd);
-  const fromCli = validateLayer(cli, 'CLI', cwd);
-  const debug = fromCli.debug ?? fromEnv.debug ?? fromFile.debug ?? false;
-  let legacy = {};
-  if (browserOptions !== undefined) {
-    object(browserOptions, 'config.browserOptions');
-    for (const [mode, profile] of Object.entries(browserOptions)) {
-      if (!['headless', 'debug'].includes(mode))
-        throw new Error(`config.browserOptions: unknown profile ${mode}`);
-      const validated = validateLayer(
-        legacyProfile(profile, `config.browserOptions.${mode}`),
-        `config.browserOptions.${mode}`,
-        baseDir
-      );
-      if (mode === (debug ? 'debug' : 'headless')) legacy = validated;
-    }
-  }
+  if (Object.hasOwn(file, 'browserOptions')) throw new Error(LEGACY_BROWSER_OPTIONS);
   const defaults = Object.fromEntries(
     Object.entries(SETTINGS).map(([key, spec]) => [key, structuredClone(spec.default)])
   );
-  // Explicit flat keys win over legacy profile values; shorthand defaults do not.
-  const fileLayer = { ...fromFile, ...legacy };
-  for (const key of Object.keys(flat)) fileLayer[key] = fromFile[key];
-  const config = { ...defaults, ...fileLayer, ...fromEnv, ...fromCli };
+  const config = {
+    ...defaults,
+    ...validateLayer(file, 'config', baseDir),
+    ...validateLayer(environmentSettings(env), 'environment', cwd),
+    ...validateLayer(cli, 'CLI', cwd)
+  };
   if (config.devtools && config.headless)
     throw new Error('devtools requires headless: false (or --debug)');
   if (config.executablePath !== null) {
@@ -531,8 +487,7 @@ function loadConfiguration({
   return {
     config,
     urls: loadUrls(config.urlsFile),
-    validate: parsed.validate,
-    legacy: Object.hasOwn(file, 'browserOptions')
+    validate: parsed.validate
   };
 }
 

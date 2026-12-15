@@ -87,8 +87,7 @@ test('rejects unknown keys, non-object configuration, and string booleans', () =
     { headles: true },
     { logging: 'false' },
     { stealth: 1 },
-    { sandbox: null },
-    { browserOptions: { hedless: {} } }
+    { sandbox: null }
   ]) {
     assert.throws(() => resolveConfig({ file }), /must be|unknown/);
   }
@@ -180,44 +179,29 @@ test('rejects browser arguments that bypass the typed security and display setti
   assert.throws(() => resolveConfig({ file: { browserArgs: '--flag' } }), /array/);
 });
 
-test('normalizes selected legacy profiles while respecting flat keys and CLI overrides', () => {
-  const file = {
-    debug: true,
-    browserOptions: {
-      headless: { headless: true, defaultViewport: null },
-      debug: {
-        headless: false,
-        devtools: false,
-        slowMo: 1000,
-        args: ['--no-sandbox', '--start-maximized']
-      }
-    }
-  };
-  const config = resolveConfig({ file, cli: { sandbox: true } });
-  assert.equal(config.headless, false);
-  assert.equal(config.devtools, false);
-  assert.equal(config.slowMo, 1000);
-  assert.equal(config.sandbox, true);
-  assert.deepEqual(config.browserArgs, ['--start-maximized']);
-  const headless = resolveConfig({ file, cli: { debug: false } });
-  assert.equal(headless.headless, true);
-  assert.equal(headless.slowMo, 0);
-  assert.equal(headless.viewport, null);
-  const flat = resolveConfig({ file: { ...file, slowMo: 10 } });
-  assert.equal(flat.slowMo, 10);
-});
-
-test('rejects invalid legacy settings, including errors in an unused profile', () => {
-  for (const profile of [
-    { ignoreHTTPSErrors: 'true' },
-    { args: ['--ignore-certifcate-errors'] },
-    { ignoreHTTPSErrors: true, acceptInsecureCerts: false },
-    { madeUp: true }
-  ])
+test('rejects the browserOptions format removed in 2.0.0 with migration guidance', t => {
+  for (const browserOptions of [{}, { headless: { headless: true } }, { debug: { slowMo: 1 } }]) {
     assert.throws(
-      () => resolveConfig({ file: { browserOptions: { debug: profile } } }),
-      /must be|use |unsupported/
+      () => resolveConfig({ file: { iterations: 1, browserOptions } }),
+      error => {
+        assert.match(error.message, /config\.browserOptions was removed in 2\.0\.0/);
+        for (const hint of [
+          'executablePath, headless, devtools, and slowMo to the top level',
+          'defaultViewport to viewport',
+          'timeout to launchTimeoutMs',
+          'args to browserArgs',
+          'ignoreHTTPSErrors to acceptInsecureCerts',
+          'README.md'
+        ])
+          assert.ok(error.message.includes(hint), hint);
+        return true;
+      }
     );
+  }
+  const f = files(t, { browserOptions: { headless: { headless: true } } });
+  const result = cli(['--config', f.configFile, '--validate']);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /Traffic Bot failed: config\.browserOptions was removed in 2\.0\.0/);
 });
 
 test('checks custom browser paths before launching and resolves file paths relative to configuration', t => {

@@ -350,21 +350,16 @@ when `logging` is false. Completed, interrupted, and failed runs print a summary
 when a report has been initialized; an interrupted
 pass is not counted as a completed iteration.
 
-## Migrating older configuration
+## Configuration removed in 2.0.0
 
-The previous `browserOptions.headless` / `browserOptions.debug` profiles are still
-recognized and generate a migration notice. The effective `debug` setting selects
-the profile. Flat settings override profile values; environment/CLI settings
-override both. Both profiles are validated, including the inactive profile.
-
-Move `executablePath`, `headless`, `devtools`, and `slowMo` to the top level;
-rename `defaultViewport` to `viewport`, `timeout` to `launchTimeoutMs`, and `args`
-to `browserArgs`. A boolean `ignoreHTTPSErrors` maps to `acceptInsecureCerts`.
-The old string `"true"` is rejected; use a JSON boolean. The misspelled
-`--ignore-certifcate-errors` flag is rejected with guidance to use
-`acceptInsecureCerts`. Correct legacy certificate/sandbox flags are normalized to
-the matching typed settings. Remove old platform-specific executable paths to use
-managed Chrome, and remove sandbox/TLS exceptions when they are no longer needed.
+The legacy `browserOptions.headless` / `browserOptions.debug` profiles were removed
+in 2.0.0. A configuration file that still contains `browserOptions` fails
+validation. Move `executablePath`, `headless`, `devtools`, and `slowMo` to the top
+level; rename `defaultViewport` to `viewport`, `timeout` to `launchTimeoutMs`,
+`args` to `browserArgs`, and `ignoreHTTPSErrors` to `acceptInsecureCerts` (a JSON
+boolean). Use `sandbox: false` and `acceptInsecureCerts: true` instead of the
+sandbox and certificate Chrome flags, which `browserArgs` rejects. Use `debug`,
+or the `headless`/`devtools` settings, to choose a visible browser.
 
 ## Container deployment
 
