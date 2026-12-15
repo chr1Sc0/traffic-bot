@@ -20,6 +20,15 @@ test(
         onHang?.();
         return;
       }
+      // Long-held requests: the page never reaches network idle.
+      if (url.pathname === '/hold') return;
+      if (url.pathname === '/busy') {
+        response.setHeader('content-type', 'text/html');
+        response.end(`<!doctype html><body><p id="ready">Busy</p><script>
+          for (let i = 0; i < 3; i++) fetch('/hold?n=' + i);
+        </script></body>`);
+        return;
+      }
       if (url.pathname === '/beacon') {
         response.writeHead(204);
         response.end();
@@ -109,6 +118,18 @@ test(
           assert.equal(report.summary.failed, 0);
         }
       );
+      await t.test('a page that never goes idle still completes after load', async () => {
+        const report = await new Bot({
+          config: { ...config, networkIdleTimeoutMs: 300 },
+          urls: [{ url: `${origin}/busy`, expect: { selector: '#ready' } }]
+        }).run();
+        assert.equal(
+          report.visits[0].outcome,
+          'criteria_satisfied',
+          JSON.stringify(report.visits[0])
+        );
+        assert.equal(report.visits[0].networkIdle, false);
+      });
       await t.test(
         'stepped scrolling waits for lazy content until the page stops growing',
         async () => {

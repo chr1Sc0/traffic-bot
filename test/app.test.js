@@ -17,6 +17,7 @@ function fixture(overrides = {}, config = {}) {
     async newPage() {
       events.push('newPage');
       return {
+        async waitForNetworkIdle() {},
         async goto(url) {
           events.push(url);
         },

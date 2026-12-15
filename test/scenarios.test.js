@@ -33,6 +33,7 @@ function fixture({
       return { status: () => status };
     };
     page.evaluate = async () => ({ atBottom: true, height: 100 });
+    page.waitForNetworkIdle = async () => {};
     page.waitForSelector = selector ?? (async () => ({ async dispose() {} }));
     page.close = async () => {
       events.push('page.close');

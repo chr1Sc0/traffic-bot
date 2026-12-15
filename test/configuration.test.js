@@ -409,6 +409,7 @@ test('runner applies browser and navigation timeouts without changing lifecycle 
             async goto(url, options) {
               navigationOptions = options;
             },
+            async waitForNetworkIdle() {},
             async evaluate() {
               return { atBottom: true, height: 100 };
             },
@@ -453,6 +454,7 @@ test('runner uses its configured URL file when no inline URL list is supplied', 
           async goto(url) {
             visited.push(url);
           },
+          async waitForNetworkIdle() {},
           async evaluate() {
             return { atBottom: true, height: 100 };
           },

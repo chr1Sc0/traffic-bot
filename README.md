@@ -96,6 +96,7 @@ A minimal configuration file can be `{}`. For example:
 | `sandbox` | `true` | `--sandbox` |
 | `launchTimeoutMs` | `30000` | `--launch-timeout-ms MS` |
 | `navigationTimeoutMs` | `30000` | `--navigation-timeout-ms MS` |
+| `networkIdleTimeoutMs` | `5000` | `--network-idle-timeout-ms MS` |
 | `slowMo` | `0` | `--slow-mo-ms MS` |
 | `viewport` | `{"width":1280,"height":720}` | `--viewport 1280x720` or `--viewport native` |
 | `browserArgs` | `[]` | Repeat `--browser-arg=--flag` |
@@ -225,6 +226,16 @@ outcomes are `passed`, `failed`, `timed_out`, `error`, or `interrupted`. When se
 fail, all completed checks remain in the report. Navigation and verified-criteria
 counts are shown separately in the terminal.
 
+## Navigation
+
+A navigation succeeds when the page fires its `load` event within
+`navigationTimeoutMs`. The bot then waits up to `networkIdleTimeoutMs` for the
+network to go quiet, meaning at most 2 open connections for 500 ms. This wait never
+fails a visit. Pages with polling, streaming or long-lived connections may never go
+idle, so each visit records `networkIdle`: `true` when the network went quiet,
+`false` when the soft wait timed out, and `null` when `networkIdleTimeoutMs` is `0`
+and the wait was skipped.
+
 ## Scrolling
 
 After navigation, the bot scrolls down one viewport at a time. It pauses for
@@ -278,7 +289,8 @@ Each report contains:
 - `summary`: completed iterations, succeeded/failed visits, interruption state,
   total completed navigations, and visits satisfying explicit criteria.
 - `visits`: iteration/index, redacted requested/final URLs, HTTP status, navigation
-  and total duration, scroll steps and whether the page end was reached, outcome,
+  and total duration, whether the network went idle, scroll steps and whether the
+  page end was reached, outcome,
   criteria results, and categorized errors.
 - `errors`: fatal run/cleanup/report errors; `omittedVisits`: number of older visit
   details discarded by the retention limit.
@@ -323,6 +335,10 @@ active navigation. If interrupted during browser launch, cleanup runs once launc
 settles, subject to `launchTimeoutMs`. Each close operation has a
 `shutdownTimeoutMs` deadline. If browser close stalls or fails, the bot attempts to
 kill only its own browser process and reports the cleanup error.
+
+A second Ctrl+C or SIGTERM during shutdown exits at once with the same exit code,
+without waiting for cleanup. The bot's Chrome is still killed when Node exits, but
+the report keeps its last checkpoint and is not finalized.
 
 Exit codes are `0` for success, `1` for failures (including when continuing after
 visit errors), `130` for Ctrl+C, and `143` for SIGTERM. Failures are printed even
