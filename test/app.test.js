@@ -258,6 +258,39 @@ test('CLI turns SIGINT and SIGTERM into cancellation and conventional exit codes
   }
 });
 
+test('CLI tolerates plugin TargetCloseError rejections only after a stop', { timeout: 5000,
+  skip: process.platform === 'win32' ? 'Windows process.kill does not deliver POSIX shutdown signals' : false }, () => {
+  const appPath = require.resolve('../app');
+  const entrypoint = require.resolve('../index');
+  // Mimics the stealth plugin: a page-setup call rejects after the browser closes, unawaited.
+  const run = (afterAbort, name) => {
+    const source = `require.cache[${JSON.stringify(appPath)}] = { exports: class {
+      async run({ signal }) {
+        const keepAlive = setInterval(() => {}, 1000);
+        const reject = () => { const error = new Error('Protocol error: Target closed'); error.name = ${JSON.stringify(name)};
+          Promise.reject(error); };
+        if (${afterAbort}) setTimeout(() => process.kill(process.pid, 'SIGTERM'), 10);
+        else reject();
+        await new Promise(resolve => signal.addEventListener('abort', resolve, {once: true}));
+        reject();
+        // A late rejection can also arrive after run() settles.
+        setTimeout(reject, 20);
+        clearInterval(keepAlive);
+        return { summary: { iterations: 0, succeeded: 0, failed: 0, interrupted: true, navigationCompleted: 0, criteriaSatisfied: 0 } };
+      }
+    } }; require(${JSON.stringify(entrypoint)});`;
+    return spawnSync(process.execPath, ['-e', source], { encoding: 'utf8', timeout: 5000 });
+  };
+  const stopped = run(true, 'TargetCloseError');
+  assert.equal(stopped.status, 143, stopped.stderr);
+  const unrelated = run(true, 'Error');
+  assert.notEqual(unrelated.status, 143);
+  assert.notEqual(unrelated.status, 0);
+  const beforeStop = run(false, 'TargetCloseError');
+  assert.notEqual(beforeStop.status, 0);
+  assert.match(beforeStop.stderr, /TargetCloseError/);
+});
+
 test('cleanup failures stop the run even when continueOnError is enabled', { timeout: 5000 }, async () => {
   const f = fixture({ page: { async close() { throw new Error('page close failed'); } } },
     { iterations: 3, continueOnError: true });

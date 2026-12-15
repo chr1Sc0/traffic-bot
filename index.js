@@ -33,8 +33,16 @@ async function main() {
   };
   const onInterrupt = () => stop('SIGINT');
   const onTerminate = () => stop('SIGTERM');
+  // puppeteer-extra plugins set up each new page without awaiting it. If the browser closes
+  // during that setup, their CDP calls reject with TargetCloseError and nobody handles it.
+  // Ignore only that case, only after a stop was requested; anything else still crashes.
+  const onUnhandledRejection = reason => {
+    if (controller.signal.aborted && reason?.name === 'TargetCloseError') return;
+    throw reason;
+  };
   process.on('SIGINT', onInterrupt);
   process.on('SIGTERM', onTerminate);
+  process.on('unhandledRejection', onUnhandledRejection);
   try {
     const bot = new Bot({ config, urls });
     const result = await bot.run({ signal: controller.signal });
@@ -46,6 +54,8 @@ async function main() {
   } finally {
     process.off('SIGINT', onInterrupt);
     process.off('SIGTERM', onTerminate);
+    // Late plugin rejections can still arrive while the process drains after a stop.
+    if (!stoppingSignal) process.off('unhandledRejection', onUnhandledRejection);
     if (stoppingSignal) process.exitCode = stoppingSignal === 'SIGINT' ? 130 : 143;
   }
 }
