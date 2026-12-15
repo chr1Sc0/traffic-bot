@@ -498,3 +498,7 @@ override fixes GHSA-c6wh-w8c3-cv3g; legacy Rimraf callers support existing liter
 directories, including temporary browser profiles, but wildcard deletion through
 their old callback API is unsupported. The ws override fixes
 GHSA-37g9-w4hg-h9qr (unbounded automatic pong responses).
+
+## License
+
+Released under the MIT License. See `LICENSE`.
