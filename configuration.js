@@ -38,6 +38,12 @@ const SETTINGS = {
     default: 500,
     help: 'Analytics dwell time after scrolling'
   },
+  networkIdleTimeoutMs: {
+    flag: 'network-idle-timeout-ms',
+    type: 'integer',
+    default: 5000,
+    help: 'Soft wait for network idle after load; 0 skips it, and a timeout never fails a visit'
+  },
   scrollPauseMs: {
     flag: 'scroll-pause-ms',
     type: 'integer',

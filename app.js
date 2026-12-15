@@ -20,6 +20,18 @@ async function launchBrowser(options, stealth) {
   return puppeteer.launch(options);
 }
 
+/** Resolves true once at most 2 connections stay open for 500 ms, false at the deadline. */
+async function waitForNetworkIdle(page, timeoutMs, signal) {
+  if (timeoutMs === 0) return null;
+  try {
+    await page.waitForNetworkIdle({ idleTime: 500, concurrency: 2, timeout: timeoutMs, signal });
+    return true;
+  } catch (error) {
+    if (signal?.aborted || error?.name !== 'TimeoutError') throw error;
+    return false;
+  }
+}
+
 function asError(value) {
   // AbortSignal.reason and injected dependencies may reject with non-Error values.
   return value instanceof Error ? value : new Error(String(value));
@@ -91,6 +103,7 @@ module.exports = class Bot {
       navigationMs: null,
       httpStatus: null,
       navigationCompleted: false,
+      networkIdle: null,
       scroll: null,
       outcome: 'error',
       criteria: [],
@@ -111,13 +124,16 @@ module.exports = class Bot {
       if (this.config.logging) this.logger.log(`Opening URL ${redactUrl(url)}`);
       stage = 'navigation';
       const navigationStarted = performance.now();
+      // The load event is the hard condition. Pages with polling or streaming may never go
+      // idle, so network idle is only a bounded soft wait that never fails the visit.
       const response = await page.goto(url, {
-        waitUntil: ['load', 'networkidle2'],
+        waitUntil: 'load',
         timeout: this.config.navigationTimeoutMs
       });
       result.navigationCompleted = true;
       result.navigationMs = Math.round(performance.now() - navigationStarted);
       result.httpStatus = response?.status() ?? null;
+      result.networkIdle = await waitForNetworkIdle(page, this.config.networkIdleTimeoutMs, signal);
       stage = 'interaction';
       // Step through the page so lazy content and scroll-depth analytics can fire.
       result.scroll = await scrollPage(

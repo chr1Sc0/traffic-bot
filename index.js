@@ -38,7 +38,11 @@ async function main() {
   const controller = new AbortController();
   let stoppingSignal;
   const stop = signal => {
-    if (controller.signal.aborted) return;
+    if (controller.signal.aborted) {
+      // A second signal means the user does not want to wait for cleanup.
+      console.error(`Received ${signal} again; exiting now without finishing cleanup.`);
+      process.exit(signal === 'SIGINT' ? 130 : 143);
+    }
     stoppingSignal = signal;
     console.error(`Received ${signal}; stopping and closing the browser.`);
     controller.abort();

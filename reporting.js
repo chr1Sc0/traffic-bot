@@ -61,6 +61,7 @@ function createReport(config) {
         'scrollMaxSteps',
         'launchTimeoutMs',
         'navigationTimeoutMs',
+        'networkIdleTimeoutMs',
         'shutdownTimeoutMs',
         'criteriaTimeoutMs',
         'sessionMode',

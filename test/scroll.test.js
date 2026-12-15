@@ -111,6 +111,7 @@ test('scroll settings are validated and selectable from every source', () => {
 test('each visit records scroll evidence and the report records the scroll settings', async () => {
   const page = {
     async goto() {},
+    async waitForNetworkIdle() {},
     async close() {},
     evaluate: async () => ({ atBottom: true, height: 100 })
   };
