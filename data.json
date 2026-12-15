@@ -1,7 +1,7 @@
 {
-    "urls": [
-        "https://www.example.com/",
-        "https://www.example.com/?test=1",
-        "https://www.example.com/?campaign=lab"
-    ]
+  "urls": [
+    "https://www.example.com/",
+    "https://www.example.com/?test=1",
+    "https://www.example.com/?campaign=lab"
+  ]
 }

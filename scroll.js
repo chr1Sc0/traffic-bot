@@ -6,7 +6,10 @@ const { setTimeout: sleep } = require('node:timers/promises');
 function scrollOneViewport() {
   const root = document.scrollingElement || document.documentElement;
   window.scrollBy(0, window.innerHeight);
-  return { height: root.scrollHeight, atBottom: window.scrollY + window.innerHeight >= root.scrollHeight - 2 };
+  return {
+    height: root.scrollHeight,
+    atBottom: window.scrollY + window.innerHeight >= root.scrollHeight - 2
+  };
 }
 
 /**

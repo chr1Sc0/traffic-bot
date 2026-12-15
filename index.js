@@ -5,9 +5,16 @@ const { redactText } = require('./reporting');
 
 function printSummary(report) {
   const result = report.summary;
-  console.log(`Completed ${result.iterations} iteration(s): ${result.succeeded} visit(s) succeeded, ${result.failed} failed${result.interrupted ? ' (interrupted)' : ''}.`);
-  console.log(`Evidence: ${result.navigationCompleted} navigation(s) completed; ${result.criteriaSatisfied} visit(s) satisfied explicit criteria.`);
-  if (report.omittedVisits) console.log(`Retained ${report.visits.length} visit details; ${report.omittedVisits} older details omitted.`);
+  console.log(
+    `Completed ${result.iterations} iteration(s): ${result.succeeded} visit(s) succeeded, ${result.failed} failed${result.interrupted ? ' (interrupted)' : ''}.`
+  );
+  console.log(
+    `Evidence: ${result.navigationCompleted} navigation(s) completed; ${result.criteriaSatisfied} visit(s) satisfied explicit criteria.`
+  );
+  if (report.omittedVisits)
+    console.log(
+      `Retained ${report.visits.length} visit details; ${report.omittedVisits} older details omitted.`
+    );
 }
 
 async function main() {
@@ -17,9 +24,14 @@ async function main() {
     return;
   }
   const { config, urls } = settings;
-  if (settings.legacy) console.error('Legacy browserOptions profiles detected; migrate to the flat settings shown in README.md.');
+  if (settings.legacy)
+    console.error(
+      'Legacy browserOptions profiles detected; migrate to the flat settings shown in README.md.'
+    );
   if (settings.validate) {
-    console.log(`Configuration valid: ${urls.length} URL(s); ${config.headless ? 'headless' : 'visible'} browser; ${config.executablePath === null ? 'managed Chrome' : 'custom browser'}. No browser launched.`);
+    console.log(
+      `Configuration valid: ${urls.length} URL(s); ${config.headless ? 'headless' : 'visible'} browser; ${config.executablePath === null ? 'managed Chrome' : 'custom browser'}. No browser launched.`
+    );
     return;
   }
 

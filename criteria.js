@@ -7,8 +7,11 @@ function observeResponse(page, expectation) {
   let matched;
   let notify;
   const listener = response => {
-    if (!matched && response.url().includes(expectation.urlIncludes)
-      && (expectation.status === undefined || response.status() === expectation.status)) {
+    if (
+      !matched &&
+      response.url().includes(expectation.urlIncludes) &&
+      (expectation.status === undefined || response.status() === expectation.status)
+    ) {
       matched = { url: redactUrl(response.url()), status: response.status() };
       notify?.(matched);
     }
@@ -24,7 +27,9 @@ function observeResponse(page, expectation) {
         return await new Promise((resolve, reject) => {
           notify = resolve;
           timer = setTimeout(() => {
-            const error = new Error('Expected response was not observed within the criteria timeout');
+            const error = new Error(
+              'Expected response was not observed within the criteria timeout'
+            );
             error.name = 'TimeoutError';
             reject(error);
           }, timeoutMs);
@@ -37,35 +42,64 @@ function observeResponse(page, expectation) {
         notify = undefined;
       }
     },
-    close() { page.off('response', listener); }
+    close() {
+      page.off('response', listener);
+    }
   };
 }
 
 async function checkCriteria(page, expect, status, observation, timeoutMs, signal) {
   const checks = [];
-  if (expect.status !== undefined) checks.push(Promise.resolve({
-    type: 'http_status', outcome: status === expect.status ? 'passed' : 'failed',
-    expected: expect.status, observed: status
-  }));
+  if (expect.status !== undefined)
+    checks.push(
+      Promise.resolve({
+        type: 'http_status',
+        outcome: status === expect.status ? 'passed' : 'failed',
+        expected: expect.status,
+        observed: status
+      })
+    );
   async function check(type, expected, operation) {
     try {
       const observed = await operation();
       return { type, outcome: 'passed', expected, observed };
     } catch (error) {
       if (signal?.aborted) return { type, outcome: 'interrupted', expected };
-      return { type, outcome: error.name === 'TimeoutError' ? 'timed_out' : 'error', expected,
+      return {
+        type,
+        outcome: error.name === 'TimeoutError' ? 'timed_out' : 'error',
+        expected,
         // Selector-engine errors can echo user-provided attribute values.
-        message: error.name === 'TimeoutError' ? 'Criterion deadline exceeded' : 'Could not evaluate criterion' };
+        message:
+          error.name === 'TimeoutError'
+            ? 'Criterion deadline exceeded'
+            : 'Could not evaluate criterion'
+      };
     }
   }
-  if (expect.selector !== undefined) checks.push(check('visible_selector', redactText(expect.selector), async () => {
-    const element = await page.waitForSelector(expect.selector, { visible: true, timeout: timeoutMs, signal });
-    if (element) await element.dispose();
-    return true;
-  }));
-  if (expect.response !== undefined) checks.push(check('network_response', {
-    urlIncludes: redactText(expect.response.urlIncludes), ...(expect.response.status === undefined ? {} : { status: expect.response.status })
-  }, () => observation.wait(timeoutMs, signal)));
+  if (expect.selector !== undefined)
+    checks.push(
+      check('visible_selector', redactText(expect.selector), async () => {
+        const element = await page.waitForSelector(expect.selector, {
+          visible: true,
+          timeout: timeoutMs,
+          signal
+        });
+        if (element) await element.dispose();
+        return true;
+      })
+    );
+  if (expect.response !== undefined)
+    checks.push(
+      check(
+        'network_response',
+        {
+          urlIncludes: redactText(expect.response.urlIncludes),
+          ...(expect.response.status === undefined ? {} : { status: expect.response.status })
+        },
+        () => observation.wait(timeoutMs, signal)
+      )
+    );
   // Wait concurrently: multiple criteria share one timeout budget, not N budgets.
   return Promise.all(checks);
 }

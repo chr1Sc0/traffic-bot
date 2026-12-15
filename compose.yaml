@@ -7,14 +7,14 @@ services:
     # Chrome sandboxing stays enabled. This capability follows Puppeteer's Docker guidance.
     cap_add:
       - SYS_ADMIN
-    user: "${LOCAL_UID:-1000}:${LOCAL_GID:-1000}"
+    user: '${LOCAL_UID:-1000}:${LOCAL_GID:-1000}'
     read_only: true
     tmpfs:
       - /tmp:size=1g,mode=1777
     shm_size: 1gb
     stop_signal: SIGTERM
     stop_grace_period: 45s
-    restart: "no"
+    restart: 'no'
     volumes:
       - type: bind
         source: ${CONFIG_FILE:-./config.json}

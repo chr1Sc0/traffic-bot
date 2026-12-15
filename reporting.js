@@ -25,7 +25,10 @@ function redactText(value) {
     .replace(/https?:\/\/[^\s<>"']+/gi, match => redactUrl(match))
     .replace(/[^\s<>"']*\?[^\s<>"']*=[^\s<>"']*/g, match => redactUrl(match))
     .replace(/\bBearer\s+[^\s,"']+/gi, 'Bearer REDACTED')
-    .replace(/\b(password|passwd|token|api[_-]?key|secret|authorization|cookie)\s*[:=]\s*(?:"[^"]*"|'[^']*'|[^\s,;]+)/gi, '$1=REDACTED');
+    .replace(
+      /\b(password|passwd|token|api[_-]?key|secret|authorization|cookie)\s*[:=]\s*(?:"[^"]*"|'[^']*'|[^\s,;]+)/gi,
+      '$1=REDACTED'
+    );
 }
 
 function errorDetails(error, category) {
@@ -36,17 +39,52 @@ function createReport(config) {
   return {
     schemaVersion: 1,
     runId: randomUUID(),
-    startedAt: new Date().toISOString(), finishedAt: null, durationMs: null, status: 'running',
-    runtime: { toolVersion: version, nodeVersion: process.version,
-      platform: process.platform, architecture: process.arch, browserVersion: null },
+    startedAt: new Date().toISOString(),
+    finishedAt: null,
+    durationMs: null,
+    status: 'running',
+    runtime: {
+      toolVersion: version,
+      nodeVersion: process.version,
+      platform: process.platform,
+      architecture: process.arch,
+      browserVersion: null
+    },
     // An allowlist deliberately excludes raw browser arguments and customer file paths.
-    settings: Object.fromEntries(['iterations', 'intervalMs', 'continueOnError', 'waitTime', 'scrollPauseMs', 'scrollMaxSteps',
-      'launchTimeoutMs', 'navigationTimeoutMs', 'shutdownTimeoutMs', 'criteriaTimeoutMs',
-      'sessionMode', 'stealth', 'headless', 'devtools', 'slowMo', 'viewport', 'sandbox',
-      'acceptInsecureCerts', 'reportMaxVisits'].map(key => [key, config[key]])),
-    summary: { iterations: 0, succeeded: 0, failed: 0, interrupted: false,
-      navigationCompleted: 0, criteriaSatisfied: 0 },
-    visits: [], omittedVisits: 0, errors: []
+    settings: Object.fromEntries(
+      [
+        'iterations',
+        'intervalMs',
+        'continueOnError',
+        'waitTime',
+        'scrollPauseMs',
+        'scrollMaxSteps',
+        'launchTimeoutMs',
+        'navigationTimeoutMs',
+        'shutdownTimeoutMs',
+        'criteriaTimeoutMs',
+        'sessionMode',
+        'stealth',
+        'headless',
+        'devtools',
+        'slowMo',
+        'viewport',
+        'sandbox',
+        'acceptInsecureCerts',
+        'reportMaxVisits'
+      ].map(key => [key, config[key]])
+    ),
+    summary: {
+      iterations: 0,
+      succeeded: 0,
+      failed: 0,
+      interrupted: false,
+      navigationCompleted: 0,
+      criteriaSatisfied: 0
+    },
+    visits: [],
+    omittedVisits: 0,
+    errors: []
   };
 }
 
@@ -59,9 +97,15 @@ function appendVisit(report, visit, limit) {
 }
 
 async function writeReport(filename, report) {
-  const temporary = path.join(path.dirname(filename), `.${path.basename(filename)}.${randomUUID()}.tmp`);
+  const temporary = path.join(
+    path.dirname(filename),
+    `.${path.basename(filename)}.${randomUUID()}.tmp`
+  );
   try {
-    await fs.writeFile(temporary, `${JSON.stringify(report, null, 2)}\n`, { flag: 'wx', mode: 0o600 });
+    await fs.writeFile(temporary, `${JSON.stringify(report, null, 2)}\n`, {
+      flag: 'wx',
+      mode: 0o600
+    });
     // Readers see a complete checkpoint, even if the process stops during a write.
     await fs.rename(temporary, filename);
   } finally {
