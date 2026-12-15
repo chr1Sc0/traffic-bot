@@ -1,9 +1,9 @@
 // Scope: scroll tests use fake pages; no traffic is sent to external targets.
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { scrollPage } = require('../scroll');
-const { resolveConfig, loadConfiguration } = require('../configuration');
-const Bot = require('../app');
+const { scrollPage } = require('../core/scroll');
+const { resolveConfig, loadConfiguration } = require('../config/index');
+const Bot = require('../core/runner');
 
 // Each evaluate call returns the next page state; the last state repeats.
 function fakePage(states) {

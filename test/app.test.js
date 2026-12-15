@@ -4,8 +4,8 @@ const assert = require('node:assert/strict');
 const { setTimeout: sleep } = require('node:timers/promises');
 const { spawnSync } = require('node:child_process');
 const path = require('node:path');
-const Bot = require('../app');
-const { CleanupError, RunError } = require('../errors');
+const Bot = require('../core/runner');
+const { CleanupError, RunError } = require('../core/errors');
 
 function assertSummary(report, expected) {
   for (const [key, value] of Object.entries(expected)) assert.equal(report.summary[key], value);
@@ -383,7 +383,7 @@ test(
   'CLI returns failure status for continued visit failures and cleanup errors',
   { timeout: 5000 },
   () => {
-    const appPath = require.resolve('../app');
+    const appPath = require.resolve('../core/runner');
     const entrypoint = require.resolve('../index');
     for (const body of [
       'return { summary: { iterations: 1, succeeded: 1, failed: 1, interrupted: false, navigationCompleted: 1, criteriaSatisfied: 0 } };',
@@ -409,7 +409,7 @@ test(
         : false
   },
   () => {
-    const appPath = require.resolve('../app');
+    const appPath = require.resolve('../core/runner');
     const entrypoint = require.resolve('../index');
     for (const [signal, status] of [
       ['SIGINT', 130],
@@ -447,7 +447,7 @@ test(
         : false
   },
   () => {
-    const appPath = require.resolve('../app');
+    const appPath = require.resolve('../core/runner');
     const entrypoint = require.resolve('../index');
     // Mimics the stealth plugin: a page-setup call rejects after the browser closes, unawaited.
     const run = (afterAbort, name) => {

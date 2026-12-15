@@ -539,6 +539,22 @@ directories, including temporary browser profiles, but wildcard deletion through
 their old callback API is unsupported. The ws override fixes
 GHSA-37g9-w4hg-h9qr (unbounded automatic pong responses).
 
+## Code layout
+
+- `index.js`: the CLI entry point.
+- `config/`: `schema.js` (settings catalog, defaults, validation, help text),
+  `sources.js` (file, environment, and CLI layers merged by precedence), `urls.js`
+  (URL lists and success criteria), and `index.js`, the public facade.
+- `core/`: `runner.js` (the run loop), `visit.js` (one visit), `scroll.js`,
+  `criteria.js`, `outcomes.js` (report vocabulary), and `errors.js`.
+- `adapters/browser.js`: the only module that loads Puppeteer; it maps settings to
+  launch options and closes browser resources with a deadline.
+- `report/reporting.js`: JSON reports and redaction.
+
+The configuration is resolved and validated once, then frozen; a run cannot change it.
+The Dockerfile copies these directories whole, so a new module in them needs no
+Dockerfile change.
+
 ## License
 
 Released under the MIT License. See `LICENSE`.

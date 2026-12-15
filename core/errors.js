@@ -1,5 +1,21 @@
 // Named errors for the run lifecycle. Visit outcomes are data (see outcomes.js), not errors.
 
+function asError(value) {
+  // AbortSignal.reason and injected dependencies may reject with non-Error values.
+  return value instanceof Error ? value : new Error(String(value));
+}
+
+/** One error for a primary failure (if any) plus a cleanup failure, keeping both messages. */
+function combineErrors(primary, cleanup) {
+  const secondary = asError(cleanup);
+  return primary === undefined
+    ? secondary
+    : new AggregateError(
+        [asError(primary), secondary],
+        `${asError(primary).message}; cleanup failed: ${secondary.message}`
+      );
+}
+
 /** Closing a page, context, or browser failed. Always stops the run, even with continueOnError. */
 class CleanupError extends Error {
   constructor(cause) {
@@ -34,4 +50,4 @@ class RunError extends Error {
   }
 }
 
-module.exports = { CleanupError, ReportError, VisitError, RunError };
+module.exports = { asError, combineErrors, CleanupError, ReportError, VisitError, RunError };

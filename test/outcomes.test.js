@@ -10,8 +10,8 @@ const {
   stageErrorCategory,
   classifyVisit,
   runStatus
-} = require('../outcomes');
-const { CleanupError } = require('../errors');
+} = require('../core/outcomes');
+const { CleanupError } = require('../core/errors');
 
 const criterion = outcome => ({ type: 'http_status', outcome });
 const timeout = () => Object.assign(new Error('deadline'), { name: 'TimeoutError' });

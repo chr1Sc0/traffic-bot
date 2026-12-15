@@ -7,10 +7,10 @@ const fsp = require('node:fs/promises');
 const path = require('node:path');
 const os = require('node:os');
 const { spawnSync } = require('node:child_process');
-const Bot = require('../app');
-const { validateUrls, resolveConfig, loadConfiguration } = require('../configuration');
-const { redactUrl, redactText } = require('../reporting');
-const { RunError, VisitError } = require('../errors');
+const Bot = require('../core/runner');
+const { validateUrls, resolveConfig, loadConfiguration } = require('../config/index');
+const { redactUrl, redactText } = require('../report/reporting');
+const { RunError, VisitError } = require('../core/errors');
 
 function fixture({
   urls = ['https://example.invalid/'],

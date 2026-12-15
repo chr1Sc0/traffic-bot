@@ -4,14 +4,20 @@
 !.dockerignore
 !package.json
 !package-lock.json
-!app.js
-!configuration.js
-!criteria.js
-!reporting.js
-!scroll.js
-!outcomes.js
-!errors.js
 !index.js
+# Source directories: JavaScript modules only, so stray data files there stay out.
+!config/
+config/**
+!config/**/*.js
+!core/
+core/**
+!core/**/*.js
+!adapters/
+adapters/**
+!adapters/**/*.js
+!report/
+report/**
+!report/**/*.js
 !container/
 !container/config.json
 !container/data.json
