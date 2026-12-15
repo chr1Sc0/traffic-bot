@@ -295,6 +295,10 @@ Each report contains:
 - `errors`: fatal run/cleanup/report errors; `omittedVisits`: number of older visit
   details discarded by the retention limit.
 
+The current `schemaVersion` is 2. Schema 2 renamed the `criteria_mismatch` error
+category to `criteria_failed`, matching the visit outcome of the same name. The
+criteria error categories are `criteria_failed`, `criteria_timeout`, and `criteria_error`.
+
 The JSON file is checkpointed before browser launch and after every visit, then
 finalized on completion, failure, or handled interruption. Each checkpoint is
 written to a temporary file with owner-only permissions and renamed into place,

@@ -11,6 +11,16 @@ const {
   appendVisit,
   writeReport
 } = require('./reporting');
+const { CleanupError, ReportError, VisitError, RunError } = require('./errors');
+const {
+  VisitOutcome,
+  Stage,
+  ErrorCategory,
+  RunStatus,
+  stageErrorCategory,
+  classifyVisit,
+  runStatus
+} = require('./outcomes');
 
 async function launchBrowser(options, stealth) {
   // Each run gets its own plugin registry, so repeated runs do not accumulate plugins.
@@ -47,13 +57,6 @@ function combineErrors(primary, cleanup) {
       );
 }
 
-class CleanupError extends Error {
-  constructor(cause) {
-    super(cause.message, { cause });
-    this.name = 'CleanupError';
-  }
-}
-
 async function closeResource(resource, label, timeoutMs) {
   let timer;
   try {
@@ -78,6 +81,13 @@ async function closeResource(resource, label, timeoutMs) {
   }
 }
 
+/** Report category for an error that ended the run at `stage`. */
+function runErrorCategory(error, stage) {
+  if (error instanceof ReportError) return ErrorCategory.REPORT_ERROR;
+  if (error instanceof VisitError) return error.category;
+  return stageErrorCategory(stage, error);
+}
+
 module.exports = class Bot {
   constructor({
     config = require('./config.json'),
@@ -91,6 +101,12 @@ module.exports = class Bot {
     this.logger = logger;
   }
 
+  /**
+   * Visits one entry and resolves to `{ result, failure, fatal }`; it does not throw for a
+   * failed visit. `result` is the report record (`result.error` is null on success),
+   * `failure` is the thrown error behind it if any (kept for error causes, never reported),
+   * and `fatal` is true when cleanup failed, which must stop the run.
+   */
   async visit(browser, entry, signal) {
     const { url, expect } = typeof entry === 'string' ? { url: entry } : entry;
     const started = performance.now();
@@ -105,7 +121,7 @@ module.exports = class Bot {
       navigationCompleted: false,
       networkIdle: null,
       scroll: null,
-      outcome: 'error',
+      outcome: VisitOutcome.ERROR,
       criteria: [],
       error: null
     };
@@ -113,7 +129,7 @@ module.exports = class Bot {
     let context;
     let observation;
     let failure;
-    let stage = 'page_creation';
+    let stage = Stage.PAGE_CREATION;
     try {
       signal?.throwIfAborted();
       if (this.config.sessionMode === 'isolated') context = await browser.createBrowserContext();
@@ -122,7 +138,7 @@ module.exports = class Bot {
       signal?.throwIfAborted();
       observation = observeResponse(page, expect?.response);
       if (this.config.logging) this.logger.log(`Opening URL ${redactUrl(url)}`);
-      stage = 'navigation';
+      stage = Stage.NAVIGATION;
       const navigationStarted = performance.now();
       // The load event is the hard condition. Pages with polling or streaming may never go
       // idle, so network idle is only a bounded soft wait that never fails the visit.
@@ -134,7 +150,7 @@ module.exports = class Bot {
       result.navigationMs = Math.round(performance.now() - navigationStarted);
       result.httpStatus = response?.status() ?? null;
       result.networkIdle = await waitForNetworkIdle(page, this.config.networkIdleTimeoutMs, signal);
-      stage = 'interaction';
+      stage = Stage.INTERACTION;
       // Step through the page so lazy content and scroll-depth analytics can fire.
       result.scroll = await scrollPage(
         page,
@@ -143,7 +159,7 @@ module.exports = class Bot {
       );
       await sleep(this.config.waitTime, undefined, { signal });
       if (expect) {
-        stage = 'criteria';
+        stage = Stage.CRITERIA;
         result.criteria = await checkCriteria(
           page,
           expect,
@@ -153,19 +169,7 @@ module.exports = class Bot {
           signal
         );
         signal?.throwIfAborted();
-        const unsuccessful = result.criteria.find(check => check.outcome !== 'passed');
-        if (unsuccessful) {
-          const error = new Error('Success criteria were not satisfied');
-          error.category =
-            unsuccessful.outcome === 'timed_out'
-              ? 'criteria_timeout'
-              : unsuccessful.outcome === 'failed'
-                ? 'criteria_mismatch'
-                : 'criteria_error';
-          throw error;
-        }
       }
-      result.outcome = expect ? 'criteria_satisfied' : 'navigation_completed';
     } catch (error) {
       failure = asError(error);
     } finally {
@@ -195,29 +199,16 @@ module.exports = class Bot {
     }
     result.finishedAt = new Date().toISOString();
     result.durationMs = Math.round(performance.now() - started);
-    if (failure) {
-      const category =
-        failure instanceof CleanupError
-          ? 'cleanup_error'
-          : signal?.aborted
-            ? 'interrupted'
-            : (failure.category ??
-              (stage === 'navigation' && failure.name === 'TimeoutError'
-                ? 'navigation_timeout'
-                : `${stage}_error`));
-      result.outcome =
-        category === 'interrupted'
-          ? 'interrupted'
-          : category === 'criteria_timeout'
-            ? 'criteria_timeout'
-            : category === 'criteria_mismatch'
-              ? 'criteria_failed'
-              : 'error';
-      result.error = errorDetails(failure, category);
-      failure.visit = result;
-      throw failure;
-    }
-    return result;
+    const { outcome, category } = classifyVisit({
+      stage,
+      failure,
+      criteria: result.criteria,
+      aborted: Boolean(signal?.aborted)
+    });
+    result.outcome = outcome;
+    if (category)
+      result.error = errorDetails(failure ?? 'Success criteria were not satisfied', category);
+    return { result, failure, fatal: failure instanceof CleanupError };
   }
 
   async run({ signal } = {}) {
@@ -237,7 +228,7 @@ module.exports = class Bot {
     let browser;
     let closing;
     let failure;
-    let stage = 'browser_launch';
+    let stage = Stage.BROWSER_LAUNCH;
     const close = () => (closing ??= closeResource(browser, 'Browser', shutdownTimeoutMs));
     const interrupt = () => {
       void close().catch(() => {});
@@ -248,8 +239,7 @@ module.exports = class Bot {
       try {
         await writeReport(reportFile, report);
       } catch (error) {
-        error.category = 'report_error';
-        throw error;
+        throw new ReportError(asError(error));
       }
     };
     try {
@@ -264,38 +254,26 @@ module.exports = class Bot {
       for (let iteration = 0; iterations === 0 || iteration < iterations; iteration++) {
         for (const [index, entry] of this.urls.entries()) {
           signal?.throwIfAborted();
-          stage = 'visit';
-          let result;
-          let visitFailure;
-          try {
-            result = await this.visit(browser, entry, signal);
-          } catch (cause) {
-            result = cause.visit;
-            visitFailure = cause;
+          stage = Stage.VISIT;
+          const visit = await this.visit(browser, entry, signal);
+          const { result } = visit;
+          appendVisit(
+            report,
+            { iteration: iteration + 1, index: index + 1, ...result },
+            reportMaxVisits
+          );
+          if (result.navigationCompleted) summary.navigationCompleted++;
+          if (result.outcome === VisitOutcome.CRITERIA_SATISFIED) summary.criteriaSatisfied++;
+          if (result.error === null) {
+            if (!signal?.aborted) summary.succeeded++;
+          } else if (visit.fatal || !signal?.aborted) {
+            // An interrupted visit is not a failure, but a cleanup failure always is.
+            summary.failed++;
+            const url = typeof entry === 'string' ? entry : entry.url;
+            const error = new VisitError(redactUrl(url), result.error, { cause: visit.failure });
+            if (visit.fatal || !continueOnError) throw error;
+            this.logger.error(error.message);
           }
-          if (result) {
-            appendVisit(
-              report,
-              { iteration: iteration + 1, index: index + 1, ...result },
-              reportMaxVisits
-            );
-            if (result.navigationCompleted) summary.navigationCompleted++;
-            if (result.outcome === 'criteria_satisfied') summary.criteriaSatisfied++;
-          }
-          if (visitFailure) {
-            if (!signal?.aborted || visitFailure instanceof CleanupError) {
-              summary.failed++;
-              const url = typeof entry === 'string' ? entry : entry.url;
-              failure = new Error(
-                `Visit failed for ${redactUrl(url)}: ${redactText(visitFailure.message)}`,
-                { cause: visitFailure }
-              );
-              failure.category = result?.error.category ?? 'visit_error';
-              if (!continueOnError || visitFailure instanceof CleanupError) throw failure;
-              this.logger.error(failure.message);
-              failure = undefined;
-            }
-          } else if (!signal?.aborted) summary.succeeded++;
           await checkpoint();
           signal?.throwIfAborted();
         }
@@ -305,13 +283,15 @@ module.exports = class Bot {
       }
     } catch (caught) {
       const error = asError(caught);
+      const category = runErrorCategory(error, stage);
+      // Interruption is not a failure, but report and cleanup failures still are.
       if (
         !signal?.aborted ||
-        ['report_error', 'cleanup_error'].includes(error.category) ||
-        error instanceof CleanupError
+        category === ErrorCategory.REPORT_ERROR ||
+        category === ErrorCategory.CLEANUP_ERROR
       ) {
         failure = error;
-        report.errors.push(errorDetails(error, error.category ?? `${stage}_error`));
+        report.errors.push(errorDetails(error, category));
       }
     } finally {
       signal?.removeEventListener('abort', interrupt);
@@ -320,30 +300,25 @@ module.exports = class Bot {
           await close();
         } catch (error) {
           failure = combineErrors(failure, error);
-          report.errors.push(errorDetails(error, 'cleanup_error'));
+          report.errors.push(errorDetails(error, ErrorCategory.CLEANUP_ERROR));
         }
       }
       summary.interrupted = Boolean(signal?.aborted);
       report.finishedAt = new Date().toISOString();
-      report.status = failure
-        ? 'failed'
-        : summary.interrupted
-          ? 'interrupted'
-          : summary.failed
-            ? 'failed'
-            : 'completed';
+      report.status = runStatus({
+        fatal: Boolean(failure),
+        interrupted: summary.interrupted,
+        failedVisits: summary.failed
+      });
       try {
         await checkpoint();
       } catch (error) {
         failure = combineErrors(failure, error);
-        report.errors.push(errorDetails(error, 'report_error'));
-        report.status = 'failed';
+        report.errors.push(errorDetails(error, ErrorCategory.REPORT_ERROR));
+        report.status = RunStatus.FAILED;
       }
     }
-    if (failure) {
-      failure.report = report;
-      throw failure;
-    }
+    if (failure) throw new RunError(failure, report);
     return report;
   }
 };

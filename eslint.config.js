@@ -10,6 +10,7 @@ module.exports = [
     languageOptions: { ecmaVersion: 'latest', sourceType: 'commonjs', globals: globals.node },
     rules: {
       eqeqeq: 'error',
+      'no-nested-ternary': 'error',
       'no-var': 'error',
       'prefer-const': 'error'
     }
