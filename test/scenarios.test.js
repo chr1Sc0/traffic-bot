@@ -7,7 +7,6 @@ const fsp = require('node:fs/promises');
 const path = require('node:path');
 const os = require('node:os');
 const { spawnSync } = require('node:child_process');
-const { setTimeout: sleep } = require('node:timers/promises');
 const Bot = require('../app');
 const { validateUrls, resolveConfig, loadConfiguration } = require('../configuration');
 const { redactUrl, redactText } = require('../reporting');
