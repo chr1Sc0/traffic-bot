@@ -3,6 +3,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { version } = require('./package.json');
+const { RunStatus } = require('./outcomes');
 
 function redactUrl(value) {
   if (!value || value === 'about:blank') return value;
@@ -37,12 +38,13 @@ function errorDetails(error, category) {
 
 function createReport(config) {
   return {
-    schemaVersion: 1,
+    // Schema 2 renamed the criteria_mismatch error category to criteria_failed.
+    schemaVersion: 2,
     runId: randomUUID(),
     startedAt: new Date().toISOString(),
     finishedAt: null,
     durationMs: null,
-    status: 'running',
+    status: RunStatus.RUNNING,
     runtime: {
       toolVersion: version,
       nodeVersion: process.version,

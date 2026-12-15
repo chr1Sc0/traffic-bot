@@ -10,6 +10,7 @@ const { spawnSync } = require('node:child_process');
 const Bot = require('../app');
 const { validateUrls, resolveConfig, loadConfiguration } = require('../configuration');
 const { redactUrl, redactText } = require('../reporting');
+const { RunError, VisitError } = require('../errors');
 
 function fixture({
   urls = ['https://example.invalid/'],
@@ -94,6 +95,7 @@ test('navigation-only entries record HTTP errors without claiming criteria succe
   assert.equal(report.visits[0].outcome, 'navigation_completed');
   assert.equal(report.summary.succeeded, 1);
   assert.equal(report.summary.criteriaSatisfied, 0);
+  assert.equal(report.schemaVersion, 2);
   assert.equal(report.runtime.browserVersion, 'Chrome/test-version');
   assert.equal(report.runtime.toolVersion, require('../package.json').version);
   assert.equal(report.settings.sessionMode, 'shared');
@@ -157,7 +159,11 @@ test('a status mismatch fails fast and leaves a complete partial report', async 
   await assert.rejects(f.bot.run(), error => {
     assert.equal(error.report.status, 'failed');
     assert.equal(error.report.visits[0].outcome, 'criteria_failed');
-    assert.equal(error.report.visits[0].error.category, 'criteria_mismatch');
+    assert.equal(error.report.visits[0].error.category, 'criteria_failed');
+    assert.ok(error instanceof RunError);
+    assert.ok(error.cause instanceof VisitError);
+    assert.equal(error.cause.category, 'criteria_failed');
+    assert.match(error.message, /Visit failed.*Success criteria were not satisfied/);
     return true;
   });
   const disk = JSON.parse(fs.readFileSync(filename, 'utf8'));

@@ -1,5 +1,6 @@
 // Scope: success assertions for authorized browser-based PoCs.
 const { redactUrl, redactText } = require('./reporting');
+const { CriterionOutcome } = require('./outcomes');
 
 /** Attach before navigation so fast beacons and redirects cannot be missed. */
 function observeResponse(page, expectation) {
@@ -54,7 +55,7 @@ async function checkCriteria(page, expect, status, observation, timeoutMs, signa
     checks.push(
       Promise.resolve({
         type: 'http_status',
-        outcome: status === expect.status ? 'passed' : 'failed',
+        outcome: status === expect.status ? CriterionOutcome.PASSED : CriterionOutcome.FAILED,
         expected: expect.status,
         observed: status
       })
@@ -62,18 +63,16 @@ async function checkCriteria(page, expect, status, observation, timeoutMs, signa
   async function check(type, expected, operation) {
     try {
       const observed = await operation();
-      return { type, outcome: 'passed', expected, observed };
+      return { type, outcome: CriterionOutcome.PASSED, expected, observed };
     } catch (error) {
-      if (signal?.aborted) return { type, outcome: 'interrupted', expected };
+      if (signal?.aborted) return { type, outcome: CriterionOutcome.INTERRUPTED, expected };
+      const timedOut = error.name === 'TimeoutError';
       return {
         type,
-        outcome: error.name === 'TimeoutError' ? 'timed_out' : 'error',
+        outcome: timedOut ? CriterionOutcome.TIMED_OUT : CriterionOutcome.ERROR,
         expected,
         // Selector-engine errors can echo user-provided attribute values.
-        message:
-          error.name === 'TimeoutError'
-            ? 'Criterion deadline exceeded'
-            : 'Could not evaluate criterion'
+        message: timedOut ? 'Criterion deadline exceeded' : 'Could not evaluate criterion'
       };
     }
   }

@@ -5,6 +5,7 @@ const { setTimeout: sleep } = require('node:timers/promises');
 const { spawnSync } = require('node:child_process');
 const path = require('node:path');
 const Bot = require('../app');
+const { CleanupError, RunError } = require('../errors');
 
 function assertSummary(report, expected) {
   for (const [key, value] of Object.entries(expected)) assert.equal(report.summary[key], value);
@@ -94,7 +95,13 @@ test('launch failure rejects with its original cause', { timeout: 5000 }, async 
       throw error;
     }
   });
-  await assert.rejects(f.bot.run(), error);
+  await assert.rejects(f.bot.run(), rejection => {
+    assert.ok(rejection instanceof RunError);
+    assert.equal(rejection.cause, error);
+    assert.equal(rejection.message, 'Chrome unavailable');
+    assert.equal(rejection.report.status, 'failed');
+    return true;
+  });
 });
 
 test(
@@ -508,4 +515,73 @@ test('failed browser close attempts to kill the owned process', { timeout: 5000 
   });
   await assert.rejects(f.bot.run(), /transport failed during close/);
   assert.equal(killed, 'SIGKILL');
+});
+
+test('visit returns failed visits as data instead of throwing', { timeout: 5000 }, async () => {
+  const navigationError = new Error('offline');
+  const f = fixture({
+    page: {
+      async goto() {
+        throw navigationError;
+      }
+    }
+  });
+  const { result, failure, fatal } = await f.bot.visit(f.browser, 'https://example.invalid/a');
+  assert.equal(result.outcome, 'error');
+  assert.deepEqual(result.error, { category: 'navigation_error', message: 'offline' });
+  assert.equal(result.navigationCompleted, false);
+  assert.equal(failure, navigationError);
+  assert.equal(fatal, false);
+  assert.ok(!Object.hasOwn(result, 'fatal'));
+  assert.deepEqual(f.events, ['newPage', 'page.close']);
+});
+
+test('visit returns successful visits with a null error', { timeout: 5000 }, async () => {
+  const f = fixture();
+  const visit = await f.bot.visit(f.browser, 'https://example.invalid/a');
+  assert.equal(visit.result.outcome, 'navigation_completed');
+  assert.equal(visit.result.error, null);
+  assert.equal(visit.failure, undefined);
+  assert.equal(visit.fatal, false);
+});
+
+test('visit returns unmet criteria as data without an error cause', { timeout: 5000 }, async () => {
+  const f = fixture({ page: { goto: async () => ({ status: () => 200 }) } });
+  const visit = await f.bot.visit(f.browser, {
+    url: 'https://example.invalid/a',
+    expect: { status: 403 }
+  });
+  assert.equal(visit.result.outcome, 'criteria_failed');
+  assert.deepEqual(visit.result.error, {
+    category: 'criteria_failed',
+    message: 'Success criteria were not satisfied'
+  });
+  assert.equal(visit.failure, undefined);
+  assert.equal(visit.fatal, false);
+});
+
+test('visit marks cleanup failures as fatal', { timeout: 5000 }, async () => {
+  const f = fixture({
+    page: {
+      async close() {
+        throw new Error('page close failed');
+      }
+    }
+  });
+  const visit = await f.bot.visit(f.browser, 'https://example.invalid/a');
+  assert.equal(visit.result.outcome, 'error');
+  assert.equal(visit.result.error.category, 'cleanup_error');
+  assert.ok(visit.failure instanceof CleanupError);
+  assert.equal(visit.fatal, true);
+});
+
+test('visit reports interruption as data', { timeout: 5000 }, async () => {
+  const controller = new AbortController();
+  controller.abort();
+  const f = fixture();
+  const visit = await f.bot.visit(f.browser, 'https://example.invalid/a', controller.signal);
+  assert.equal(visit.result.outcome, 'interrupted');
+  assert.equal(visit.result.error.category, 'interrupted');
+  assert.equal(visit.fatal, false);
+  assert.deepEqual(f.events, []);
 });
