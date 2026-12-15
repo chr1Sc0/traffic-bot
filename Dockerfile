@@ -43,6 +43,8 @@ CMD ["--validate"]
 FROM base AS checks
 COPY --chown=1000:1000 test/ ./test/
 COPY --chown=1000:1000 integration/ ./integration/
+# The container test reads these to check that every module the CLI loads is copied.
+COPY --chown=1000:1000 Dockerfile .dockerignore ./
 
 # The default release image excludes test fixtures and source-control metadata.
 FROM base AS runtime
