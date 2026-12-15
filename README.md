@@ -553,7 +553,8 @@ GHSA-37g9-w4hg-h9qr (unbounded automatic pong responses).
 
 The configuration is resolved and validated once, then frozen; a run cannot change it.
 The Dockerfile copies these directories whole, so a new module in them needs no
-Dockerfile change.
+Dockerfile change. `test/container.test.js` fails if a module that `index.js` loads
+would be missing from the image.
 
 ## License
 
