@@ -1,3 +1,4 @@
+#!/usr/bin/env node
 // Scope: generate browser traffic only for authorized labs and consented PoCs.
 // config/index, not ./config: a bare ./config would load config.json.
 const { loadConfiguration, helpText } = require('./config/index');
