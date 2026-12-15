@@ -2,8 +2,8 @@
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
-const { version } = require('./package.json');
-const { RunStatus } = require('./outcomes');
+const { version } = require('../package.json');
+const { RunStatus } = require('../core/outcomes');
 
 function redactUrl(value) {
   if (!value || value === 'about:blank') return value;

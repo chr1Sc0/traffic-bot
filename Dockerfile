@@ -22,7 +22,13 @@ RUN case "$TARGETARCH" in amd64|arm64) ;; *) echo "Supported platforms: linux/am
     && find /var/lib/apt/lists -mindepth 1 -delete \
     && mkdir /reports \
     && chown node:node /reports
-COPY --chmod=644 app.js configuration.js criteria.js reporting.js scroll.js outcomes.js errors.js index.js ./
+# Whole source directories, so a new module cannot be left out of the image. Files get
+# 644; X keeps the directories traversable (755), which octal --chmod=644 would not.
+COPY --chmod=u=rwX,go=rX config/ ./config/
+COPY --chmod=u=rwX,go=rX core/ ./core/
+COPY --chmod=u=rwX,go=rX adapters/ ./adapters/
+COPY --chmod=u=rwX,go=rX report/ ./report/
+COPY --chmod=644 index.js ./
 # Fixed placeholders keep customer-edited config/data files out of the image.
 COPY --chmod=644 container/config.json container/data.json ./
 COPY --chmod=644 LICENSE ./
@@ -37,6 +43,8 @@ CMD ["--validate"]
 FROM base AS checks
 COPY --chown=1000:1000 test/ ./test/
 COPY --chown=1000:1000 integration/ ./integration/
+# The container test reads these to check that every module the CLI loads is copied.
+COPY --chown=1000:1000 Dockerfile .dockerignore ./
 
 # The default release image excludes test fixtures and source-control metadata.
 FROM base AS runtime

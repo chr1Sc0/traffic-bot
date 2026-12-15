@@ -6,7 +6,7 @@ const os = require('node:os');
 const path = require('node:path');
 const http = require('node:http');
 const { spawn } = require('node:child_process');
-const Bot = require('../app');
+const Bot = require('../core/runner');
 
 test(
   'real Chrome: criteria, session isolation, redacted reports, and CLI shutdown',

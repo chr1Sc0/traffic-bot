@@ -5,13 +5,9 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
-const {
-  resolveConfig,
-  validateUrls,
-  loadConfiguration,
-  browserOptions
-} = require('../configuration');
-const Bot = require('../app');
+const { resolveConfig, validateUrls, loadConfiguration } = require('../config/index');
+const { launchOptions } = require('../adapters/browser');
+const Bot = require('../core/runner');
 
 function files(t, config = {}, data = { urls: ['https://example.invalid/'] }) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'traffic-bot-config-'));
@@ -36,7 +32,7 @@ function cli(args, options = {}) {
 }
 
 test('defaults launch headless managed Chrome with TLS verification and sandboxing', () => {
-  const options = browserOptions(resolveConfig());
+  const options = launchOptions(resolveConfig());
   assert.equal(options.headless, true);
   assert.equal(options.acceptInsecureCerts, false);
   assert.equal(options.devtools, false);
@@ -87,8 +83,7 @@ test('rejects unknown keys, non-object configuration, and string booleans', () =
     { headles: true },
     { logging: 'false' },
     { stealth: 1 },
-    { sandbox: null },
-    { browserOptions: { hedless: {} } }
+    { sandbox: null }
   ]) {
     assert.throws(() => resolveConfig({ file }), /must be|unknown/);
   }
@@ -151,7 +146,7 @@ test('viewport and explicit browser exceptions map to supported Puppeteer option
   const config = resolveConfig({
     file: { sandbox: false, acceptInsecureCerts: true, viewport: null, slowMo: 50 }
   });
-  const options = browserOptions(config);
+  const options = launchOptions(config);
   assert.deepEqual(options.args, ['--no-sandbox', '--disable-setuid-sandbox']);
   assert.equal(options.acceptInsecureCerts, true);
   assert.equal(options.defaultViewport, null);
@@ -180,44 +175,29 @@ test('rejects browser arguments that bypass the typed security and display setti
   assert.throws(() => resolveConfig({ file: { browserArgs: '--flag' } }), /array/);
 });
 
-test('normalizes selected legacy profiles while respecting flat keys and CLI overrides', () => {
-  const file = {
-    debug: true,
-    browserOptions: {
-      headless: { headless: true, defaultViewport: null },
-      debug: {
-        headless: false,
-        devtools: false,
-        slowMo: 1000,
-        args: ['--no-sandbox', '--start-maximized']
-      }
-    }
-  };
-  const config = resolveConfig({ file, cli: { sandbox: true } });
-  assert.equal(config.headless, false);
-  assert.equal(config.devtools, false);
-  assert.equal(config.slowMo, 1000);
-  assert.equal(config.sandbox, true);
-  assert.deepEqual(config.browserArgs, ['--start-maximized']);
-  const headless = resolveConfig({ file, cli: { debug: false } });
-  assert.equal(headless.headless, true);
-  assert.equal(headless.slowMo, 0);
-  assert.equal(headless.viewport, null);
-  const flat = resolveConfig({ file: { ...file, slowMo: 10 } });
-  assert.equal(flat.slowMo, 10);
-});
-
-test('rejects invalid legacy settings, including errors in an unused profile', () => {
-  for (const profile of [
-    { ignoreHTTPSErrors: 'true' },
-    { args: ['--ignore-certifcate-errors'] },
-    { ignoreHTTPSErrors: true, acceptInsecureCerts: false },
-    { madeUp: true }
-  ])
+test('rejects the browserOptions format removed in 2.0.0 with migration guidance', t => {
+  for (const browserOptions of [{}, { headless: { headless: true } }, { debug: { slowMo: 1 } }]) {
     assert.throws(
-      () => resolveConfig({ file: { browserOptions: { debug: profile } } }),
-      /must be|use |unsupported/
+      () => resolveConfig({ file: { iterations: 1, browserOptions } }),
+      error => {
+        assert.match(error.message, /config\.browserOptions was removed in 2\.0\.0/);
+        for (const hint of [
+          'executablePath, headless, devtools, and slowMo to the top level',
+          'defaultViewport to viewport',
+          'timeout to launchTimeoutMs',
+          'args to browserArgs',
+          'ignoreHTTPSErrors to acceptInsecureCerts',
+          'README.md'
+        ])
+          assert.ok(error.message.includes(hint), hint);
+        return true;
+      }
     );
+  }
+  const f = files(t, { browserOptions: { headless: { headless: true } } });
+  const result = cli(['--config', f.configFile, '--validate']);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /Traffic Bot failed: config\.browserOptions was removed in 2\.0\.0/);
 });
 
 test('checks custom browser paths before launching and resolves file paths relative to configuration', t => {
@@ -466,4 +446,45 @@ test('runner uses its configured URL file when no inline URL list is supplied', 
   });
   await bot.run();
   assert.deepEqual(visited, ['https://example.invalid/']);
+});
+
+test('the runner uses configuration from loadConfiguration as is, without resolving it again', t => {
+  const f = files(t, { iterations: 2 });
+  const loaded = loadConfiguration({ args: ['--config', f.configFile], env: {} });
+  const bot = new Bot({ config: loaded.config, urls: loaded.urls });
+  assert.equal(bot.config, loaded.config);
+  assert.equal(bot.urls, loaded.urls);
+});
+
+test('resolved configuration and URLs are deeply frozen and run() leaves them unchanged', async () => {
+  const urls = [{ url: 'https://example.invalid/', expect: { status: 200 } }];
+  const bot = new Bot({
+    config: { waitTime: 0, scrollPauseMs: 0, browserArgs: ['--disable-gpu'] },
+    urls,
+    launch: async () => ({
+      async newPage() {
+        return {
+          async goto() {
+            return { status: () => 200 };
+          },
+          async waitForNetworkIdle() {},
+          async evaluate() {
+            return { atBottom: true, height: 100 };
+          },
+          async close() {}
+        };
+      },
+      async close() {}
+    })
+  });
+  const { config } = bot;
+  for (const value of [config, config.viewport, config.browserArgs, bot.urls, bot.urls[0].expect])
+    assert.ok(Object.isFrozen(value));
+  assert.notEqual(bot.urls, urls, 'the caller keeps its own mutable list');
+  for (const key of ['config', 'urls'])
+    assert.equal(Object.getOwnPropertyDescriptor(bot, key).writable, false);
+  const snapshot = structuredClone({ config, urls: bot.urls });
+  assert.equal((await bot.run()).summary.criteriaSatisfied, 1);
+  assert.equal(bot.config, config);
+  assert.deepEqual(structuredClone({ config: bot.config, urls: bot.urls }), snapshot);
 });

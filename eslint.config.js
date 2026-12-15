@@ -17,7 +17,7 @@ module.exports = [
   },
   {
     // scrollOneViewport() is serialized and runs inside the page.
-    files: ['scroll.js'],
+    files: ['core/scroll.js'],
     languageOptions: { globals: { ...globals.node, ...globals.browser } }
   }
 ];

@@ -1,6 +1,6 @@
 {
   "name": "traffic-bot",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "author": "chr1Sc0",
   "license": "MIT",
   "description": "A bot that generates artificial traffic to a set of defined urls",

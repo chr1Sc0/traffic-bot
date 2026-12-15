@@ -350,21 +350,16 @@ when `logging` is false. Completed, interrupted, and failed runs print a summary
 when a report has been initialized; an interrupted
 pass is not counted as a completed iteration.
 
-## Migrating older configuration
+## Configuration removed in 2.0.0
 
-The previous `browserOptions.headless` / `browserOptions.debug` profiles are still
-recognized and generate a migration notice. The effective `debug` setting selects
-the profile. Flat settings override profile values; environment/CLI settings
-override both. Both profiles are validated, including the inactive profile.
-
-Move `executablePath`, `headless`, `devtools`, and `slowMo` to the top level;
-rename `defaultViewport` to `viewport`, `timeout` to `launchTimeoutMs`, and `args`
-to `browserArgs`. A boolean `ignoreHTTPSErrors` maps to `acceptInsecureCerts`.
-The old string `"true"` is rejected; use a JSON boolean. The misspelled
-`--ignore-certifcate-errors` flag is rejected with guidance to use
-`acceptInsecureCerts`. Correct legacy certificate/sandbox flags are normalized to
-the matching typed settings. Remove old platform-specific executable paths to use
-managed Chrome, and remove sandbox/TLS exceptions when they are no longer needed.
+The legacy `browserOptions.headless` / `browserOptions.debug` profiles were removed
+in 2.0.0. A configuration file that still contains `browserOptions` fails
+validation. Move `executablePath`, `headless`, `devtools`, and `slowMo` to the top
+level; rename `defaultViewport` to `viewport`, `timeout` to `launchTimeoutMs`,
+`args` to `browserArgs`, and `ignoreHTTPSErrors` to `acceptInsecureCerts` (a JSON
+boolean). Use `sandbox: false` and `acceptInsecureCerts: true` instead of the
+sandbox and certificate Chrome flags, which `browserArgs` rejects. Use `debug`,
+or the `headless`/`devtools` settings, to choose a visible browser.
 
 ## Container deployment
 
@@ -543,6 +538,23 @@ override fixes GHSA-c6wh-w8c3-cv3g; legacy Rimraf callers support existing liter
 directories, including temporary browser profiles, but wildcard deletion through
 their old callback API is unsupported. The ws override fixes
 GHSA-37g9-w4hg-h9qr (unbounded automatic pong responses).
+
+## Code layout
+
+- `index.js`: the CLI entry point.
+- `config/`: `schema.js` (settings catalog, defaults, validation, help text),
+  `sources.js` (file, environment, and CLI layers merged by precedence), `urls.js`
+  (URL lists and success criteria), and `index.js`, the public facade.
+- `core/`: `runner.js` (the run loop), `visit.js` (one visit), `scroll.js`,
+  `criteria.js`, `outcomes.js` (report vocabulary), and `errors.js`.
+- `adapters/browser.js`: the only module that loads Puppeteer; it maps settings to
+  launch options and closes browser resources with a deadline.
+- `report/reporting.js`: JSON reports and redaction.
+
+The configuration is resolved and validated once, then frozen; a run cannot change it.
+The Dockerfile copies these directories whole, so a new module in them needs no
+Dockerfile change. `test/container.test.js` fails if a module that `index.js` loads
+would be missing from the image.
 
 ## License
 

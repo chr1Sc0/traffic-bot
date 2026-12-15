@@ -2,7 +2,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { spawnSync } = require('node:child_process');
-const Bot = require('../app');
+const Bot = require('../core/runner');
 
 function run(waitForNetworkIdle, config = {}) {
   const calls = { goto: [], idle: [] };
@@ -78,7 +78,7 @@ test(
         : false
   },
   () => {
-    const appPath = require.resolve('../app');
+    const appPath = require.resolve('../core/runner');
     const entrypoint = require.resolve('../index');
     // The fake runner ignores the abort, like a browser close that hangs.
     const source = `require.cache[${JSON.stringify(appPath)}] = { exports: class {

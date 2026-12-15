@@ -1,7 +1,8 @@
 // Scope: generate browser traffic only for authorized labs and consented PoCs.
-const { loadConfiguration, helpText } = require('./configuration');
-const Bot = require('./app');
-const { redactText } = require('./reporting');
+// config/index, not ./config: a bare ./config would load config.json.
+const { loadConfiguration, helpText } = require('./config/index');
+const Bot = require('./core/runner');
+const { redactText } = require('./report/reporting');
 
 function printSummary(report) {
   const result = report.summary;
@@ -24,10 +25,6 @@ async function main() {
     return;
   }
   const { config, urls } = settings;
-  if (settings.legacy)
-    console.error(
-      'Legacy browserOptions profiles detected; migrate to the flat settings shown in README.md.'
-    );
   if (settings.validate) {
     console.log(
       `Configuration valid: ${urls.length} URL(s); ${config.headless ? 'headless' : 'visible'} browser; ${config.executablePath === null ? 'managed Chrome' : 'custom browser'}. No browser launched.`
@@ -60,6 +57,7 @@ async function main() {
   process.on('SIGTERM', onTerminate);
   process.on('unhandledRejection', onUnhandledRejection);
   try {
+    // Already resolved and frozen by loadConfiguration; the runner uses them as they are.
     const bot = new Bot({ config, urls });
     const result = await bot.run({ signal: controller.signal });
     printSummary(result);

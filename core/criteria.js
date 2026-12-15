@@ -1,5 +1,5 @@
 // Scope: success assertions for authorized browser-based PoCs.
-const { redactUrl, redactText } = require('./reporting');
+const { redactUrl, redactText } = require('../report/reporting');
 const { CriterionOutcome } = require('./outcomes');
 
 /** Attach before navigation so fast beacons and redirects cannot be missed. */
