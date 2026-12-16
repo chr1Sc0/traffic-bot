@@ -84,6 +84,10 @@ A minimal configuration file can be `{}`. For example:
 | `iterations` | `1`; `0` repeats until stopped | `--iterations N` |
 | `intervalMs` | `0` | `--interval-ms MS` |
 | `visitIntervalMs` | `0` | `--visit-interval-ms MS` |
+| `maxVisitsPerHour` | `0` (no cap) | `--max-visits-per-hour N` |
+| `allowedHosts` | `[]` (any host) | `--allowed-host HOST`, repeated |
+| `markerHeader` | `null` | `--marker-header "Name: value"` |
+| `userAgentSuffix` | `null` | `--user-agent-suffix TEXT` |
 | `startAt` | `null` (start now) | `--start-at TIMESTAMP` or `--start-at now` |
 | `durationMs` | `0` (no duration limit) | `--duration-ms MS` |
 | `stepTimeoutMs` | `10000` | `--step-timeout-ms MS` |
@@ -340,6 +344,45 @@ Selectors and inputs are left out of step records; `index` and `action` identify
 step in your file. The usual URL and credential redaction still applies. Use
 environment references for secrets, not values in a JSON file or on the command line.
 
+## Guardrails
+
+Three settings keep unattended runs on their intended targets and make the traffic
+easy to recognize in your own tools. All three are off by default.
+
+`allowedHosts` lists the exact host names that page navigations may reach, such as
+`["christianscotti.com", "www.christianscotti.com"]`. Each host is listed on its
+own; there are no wildcards. The check runs twice. First, validation refuses a URL
+list whose URLs or absolute journey `navigate` steps name another host, before
+Chrome starts. Second, during a visit, a top-level navigation or redirect to another
+host is blocked before its request is sent. The visit then fails with the error
+category `host_not_allowed`. Only page navigations in the main frame are checked.
+Fonts, CDN files, analytics tags and embedded frames load normally.
+
+`markerHeader` adds a header such as `X-Synthetic-Traffic: traffic-bot; region=eu`
+to every page navigation, with `; run=<runId>` appended so a log line leads back to
+its report. `userAgentSuffix` appends text such as
+`TrafficBot/2.2 (+https://example.com/bot)` to the `User-Agent` header of those same
+requests. Both reach your CDN and server logs. Neither touches subresource requests,
+so cross-origin analytics calls need no CORS preflight. The JavaScript
+`navigator.userAgent` is unchanged, so the page behaves as it does for a person.
+
+`maxVisitsPerHour` caps how many visits start in any 60 minutes. The time from one
+visit start to the next is random, between half and one and a half times
+`3600000 / maxVisitsPerHour` ms, so the average rate is the cap when visits are
+shorter than the gap. Random gaps avoid a regular pattern in analytics. A sliding
+window then makes sure no 60 minutes hold more starts than the cap. `visitIntervalMs`
+still acts as a minimum gap. The cap is at most 3600.
+
+```console
+npm start -- --session-mode isolated --iterations 0 --max-visits-per-hour 30 \
+  --allowed-host christianscotti.com --allowed-host www.christianscotti.com \
+  --marker-header "X-Synthetic-Traffic: traffic-bot" --user-agent-suffix "TrafficBot/2.2"
+```
+
+The guard uses Puppeteer request interception, but only when one of
+`allowedHosts`, `markerHeader` or `userAgentSuffix` is set. Request interception turns
+off Chrome's HTTP cache for that page, which matters little in `isolated` mode.
+
 ## Session modes
 
 `shared` is the default: all pages and passes use the browser's default context,
@@ -397,7 +440,9 @@ The current `schemaVersion` is 3. Schema 3 adds the `schedule` block,
 `summary.durationReached`, `settings.visitIntervalMs`, `startAt`, `durationMs` and
 `stepTimeoutMs`, and the visit fields `name`, `navigationCount` and `steps`. It also
 adds the journey outcomes and the `journey_step_error`, `journey_step_timeout`,
-`duration_limit` and `schedule_error` error categories. Schema 2 renamed the `criteria_mismatch` error
+`duration_limit` and `schedule_error` error categories. Version 2.2.0 adds, within
+schema 3, the settings `maxVisitsPerHour`, `allowedHosts`, `markerHeader` and
+`userAgentSuffix` and the error category `host_not_allowed`. Schema 2 renamed the `criteria_mismatch` error
 category to `criteria_failed`, matching the visit outcome of the same name. The
 criteria error categories are `criteria_failed`, `criteria_timeout`, and `criteria_error`.
 
@@ -693,7 +738,8 @@ GHSA-37g9-w4hg-h9qr (unbounded automatic pong responses).
   (URL lists and success criteria), and `index.js`, the public facade.
 - `core/`: `runner.js` (the run loop), `visit.js` (one visit), `journeys.js`
   (journey steps), `scheduling.js` (start time and duration), `navigation.js`
-  (load and network-idle waits), `scroll.js`, `criteria.js`, `outcomes.js` (report vocabulary), and `errors.js`.
+  (load and network-idle waits), `guard.js` (allowed hosts and traffic markers),
+  `pacing.js` (hourly cap with random gaps), `scroll.js`, `criteria.js`, `outcomes.js` (report vocabulary), and `errors.js`.
 - `adapters/browser.js`: the only module that loads Puppeteer; it maps settings to
   launch options and closes browser resources with a deadline.
 - `report/reporting.js`: JSON reports and redaction.

@@ -51,6 +51,7 @@ const ErrorCategory = Object.freeze({
   INTERACTION_ERROR: 'interaction_error',
   JOURNEY_STEP_ERROR: 'journey_step_error',
   JOURNEY_STEP_TIMEOUT: 'journey_step_timeout',
+  HOST_NOT_ALLOWED: 'host_not_allowed',
   CRITERIA_FAILED: 'criteria_failed',
   CRITERIA_TIMEOUT: 'criteria_timeout',
   CRITERIA_ERROR: 'criteria_error',

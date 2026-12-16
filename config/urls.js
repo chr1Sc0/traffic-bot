@@ -181,4 +181,27 @@ function resolveJourneyInputs(urls, env = process.env) {
   return { entries, secretValues };
 }
 
-module.exports = { validateUrls, loadUrls, resolveJourneyInputs };
+/**
+ * Refuse a URL list that names a host outside allowedHosts, before any browser starts.
+ * Root-relative journey URLs stay on the current page's host, which the visit guard checks.
+ * An empty allowedHosts allows every host.
+ */
+function checkAllowedHosts(urls, allowedHosts) {
+  if (allowedHosts.length === 0) return;
+  const check = (value, label) => {
+    const host = new URL(value).hostname;
+    if (!allowedHosts.includes(host))
+      throw new Error(`${label} host ${host} is not in allowedHosts`);
+  };
+  urls.forEach((entry, index) => {
+    const label = `data.urls[${index}]`;
+    if (typeof entry === 'string') return check(entry, label);
+    check(entry.url, `${label}.url`);
+    entry.steps?.forEach((step, stepIndex) => {
+      if (step.action === 'navigate' && !step.url.startsWith('/'))
+        check(step.url, `${label}.steps[${stepIndex}].url`);
+    });
+  });
+}
+
+module.exports = { validateUrls, loadUrls, resolveJourneyInputs, checkAllowedHosts };

@@ -18,6 +18,8 @@ test(
     const journeyCredential = randomUUID();
     let receivedCredential;
     let loginCookie;
+    // Headers seen per path, to check which requests carry the synthetic-traffic marker.
+    const seen = [];
     const server = http.createServer((request, response) => {
       const url = new URL(request.url, 'http://localhost');
       if (url.pathname === '/login' && request.method === 'POST') {
@@ -61,6 +63,23 @@ test(
         response.end(`<!doctype html><body><p id="ready">Busy</p><script>
           for (let i = 0; i < 3; i++) fetch('/hold?n=' + i);
         </script></body>`);
+        return;
+      }
+      seen.push({
+        path: url.pathname,
+        marker: request.headers['x-synthetic-traffic'],
+        userAgent: request.headers['user-agent']
+      });
+      if (url.pathname === '/marked') {
+        response.setHeader('content-type', 'text/html');
+        response.end(`<!doctype html><body><p id="ready">Marked</p><script>
+          fetch('/beacon?marked=1', { method: 'POST' });
+        </script></body>`);
+        return;
+      }
+      if (url.pathname === '/offsite') {
+        response.writeHead(302, { location: `http://localhost:${server.address().port}/ready` });
+        response.end();
         return;
       }
       if (url.pathname === '/beacon') {
@@ -220,6 +239,41 @@ test(
           assert.equal(report.summary.succeeded, 1);
           assert.equal(report.visits[0].outcome, 'criteria_timeout');
           assert.ok(report.visits[0].criteria.every(check => check.outcome === 'timed_out'));
+        }
+      );
+      await t.test(
+        'guardrails mark page navigations, leave subresources alone, and block other hosts',
+        async () => {
+          seen.length = 0;
+          const guarded = {
+            ...config,
+            sessionMode: 'isolated',
+            continueOnError: true,
+            allowedHosts: ['127.0.0.1'],
+            markerHeader: 'X-Synthetic-Traffic: traffic-bot; region=test',
+            userAgentSuffix: 'TrafficBot/test'
+          };
+          const report = await new Bot({
+            config: guarded,
+            urls: [
+              {
+                url: `${origin}/marked`,
+                expect: { response: { urlIncludes: '/beacon', status: 204 } }
+              },
+              `${origin}/offsite`
+            ]
+          }).run();
+          const page = seen.find(entry => entry.path === '/marked');
+          assert.equal(page.marker, `traffic-bot; region=test; run=${report.runId}`);
+          assert.match(page.userAgent, / TrafficBot\/test$/);
+          assert.doesNotMatch(page.userAgent, /HeadlessChrome/);
+          const beacon = seen.find(entry => entry.path === '/beacon');
+          assert.equal(beacon.marker, undefined);
+          assert.doesNotMatch(beacon.userAgent, /TrafficBot/);
+          assert.equal(report.visits[0].outcome, 'criteria_satisfied');
+          assert.equal(report.visits[1].error.category, 'host_not_allowed');
+          // The redirect target on another host was never requested.
+          assert.equal(seen.filter(entry => entry.path === '/ready').length, 0);
         }
       );
       await t.test(

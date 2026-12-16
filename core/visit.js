@@ -9,6 +9,7 @@ const { scrollPage } = require('./scroll');
 const { runSteps } = require('./journeys');
 const { waitForNetworkIdle, loadOptions } = require('./navigation');
 const { isDurationLimit } = require('./scheduling');
+const { installGuard } = require('./guard');
 const { createRedactor, errorDetails } = require('../report/reporting');
 const { asError, combineErrors, CleanupError } = require('./errors');
 const { VisitOutcome, Stage, classifyVisit } = require('./outcomes');
@@ -67,7 +68,8 @@ async function visit({
   config,
   logger,
   redactor = plainRedactor,
-  startupPages = []
+  startupPages = [],
+  guardOptions = {}
 }) {
   const { url, name, steps, expect } = typeof entry === 'string' ? { url: entry } : entry;
   const started = performance.now();
@@ -99,6 +101,7 @@ async function visit({
   };
   const resources = {};
   let observation;
+  let guard;
   let failure;
   let stage = Stage.PAGE_CREATION;
   // Whether the run was already stopped when this visit failed. A stop that only arrives
@@ -112,6 +115,9 @@ async function visit({
     signal?.throwIfAborted();
     await closeStartupPages(startupPages, config.shutdownTimeoutMs, signal);
     if (!config.headless) await page.bringToFront?.();
+    signal?.throwIfAborted();
+    // Before the first navigation, so the initial request is checked and marked too.
+    guard = await installGuard(page, config, guardOptions);
     signal?.throwIfAborted();
     observation = observeResponse(page, expect?.response, redactor);
     if (config.logging) logger.log(`Opening URL ${redactor.url(url)}`);
@@ -141,7 +147,10 @@ async function visit({
         signal
       );
     }
+    // A script or redirect can try to leave allowedHosts without an awaited navigation.
+    if (guard.violation) throw guard.violation;
     await sleep(config.waitTime, undefined, { signal });
+    if (guard.violation) throw guard.violation;
     if (expect) {
       stage = Stage.CRITERIA;
       result.criteria = await checkCriteria(
@@ -156,7 +165,8 @@ async function visit({
       signal?.throwIfAborted();
     }
   } catch (error) {
-    failure = asError(error);
+    // A blocked navigation surfaces as a browser error; report the reason instead.
+    failure = guard?.violation ?? asError(error);
     stoppedAtFailure = Boolean(signal?.aborted);
   } finally {
     observation?.close();
