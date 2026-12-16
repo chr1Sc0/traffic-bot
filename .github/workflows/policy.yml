@@ -49,6 +49,9 @@ jobs:
         run: node scripts/policy.js validate
       - name: DNS TXT verification (required when the policy is enabled)
         run: node scripts/policy.js dns --if-enabled
+      - name: DNS TXT status (informational while the policy is disabled)
+        continue-on-error: true
+        run: node scripts/policy.js dns
 
   publish:
     name: Sign and upload policy
