@@ -6,16 +6,50 @@ const os = require('node:os');
 const path = require('node:path');
 const http = require('node:http');
 const { spawn } = require('node:child_process');
+const { randomUUID } = require('node:crypto');
 const Bot = require('../core/runner');
 
 test(
   'real Chrome: criteria, session isolation, redacted reports, and CLI shutdown',
-  { timeout: 60000 },
+  { timeout: 90000 },
   async t => {
     const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'traffic-bot-browser-'));
     let onHang;
+    const journeyCredential = randomUUID();
+    let receivedCredential;
+    let loginCookie;
     const server = http.createServer((request, response) => {
       const url = new URL(request.url, 'http://localhost');
+      if (url.pathname === '/login' && request.method === 'POST') {
+        let body = '';
+        request.on('data', chunk => {
+          body += chunk;
+        });
+        request.on('end', () => {
+          receivedCredential = new URLSearchParams(body).get('password');
+          response.writeHead(303, {
+            'set-cookie': 'journey=authenticated; Path=/; SameSite=Lax',
+            location: '/account'
+          });
+          response.end();
+        });
+        return;
+      }
+      if (url.pathname === '/account') {
+        loginCookie = request.headers.cookie;
+        response.setHeader('content-type', 'text/html');
+        response.end(
+          '<!doctype html><p id="account">Signed in</p><a id="details" href="/details">Details</a>'
+        );
+        return;
+      }
+      if (url.pathname === '/login') {
+        response.setHeader('content-type', 'text/html');
+        response.end(
+          '<!doctype html><form method="POST" action="/login"><input id="password" name="password" type="password"><button id="submit">Sign in</button></form>'
+        );
+        return;
+      }
       if (url.pathname === '/hang') {
         onHang?.();
         return;
@@ -81,6 +115,29 @@ test(
       }
     };
     try {
+      await t.test(
+        'startup tabs are removed and later visits work with no pages left open',
+        async () => {
+          for (const sessionMode of ['shared', 'isolated']) {
+            const bot = new Bot({
+              config: { ...config, sessionMode },
+              urls: [`${origin}/ready`, `${origin}/ready`]
+            });
+            const visit = bot.visit.bind(bot);
+            bot.visit = async (...args) => {
+              const result = await visit(...args);
+              assert.equal(
+                (await args[0].pages()).length,
+                0,
+                `${sessionMode}: unused startup page remained open`
+              );
+              return result;
+            };
+            const report = await bot.run();
+            assert.equal(report.summary.succeeded, 2);
+          }
+        }
+      );
       await t.test(
         'shared sessions preserve cookies/storage and capture early beacons and redirects',
         async () => {
@@ -165,6 +222,37 @@ test(
           assert.ok(report.visits[0].criteria.every(check => check.outcome === 'timed_out'));
         }
       );
+      await t.test(
+        'multi-page login journey uses environment inputs, retains authentication, and redacts step evidence',
+        async () => {
+          const report = await new Bot({
+            config: { ...config, sessionMode: 'isolated' },
+            env: { LAB_JOURNEY_PASSWORD: journeyCredential },
+            urls: [
+              {
+                name: 'Login and browse',
+                url: `${origin}/login`,
+                steps: [
+                  { action: 'fill', selector: '#password', value: { env: 'LAB_JOURNEY_PASSWORD' } },
+                  { action: 'click', selector: '#submit', waitForNavigation: true },
+                  { action: 'wait', selector: '#account' },
+                  { action: 'click', selector: '#details', waitForNavigation: true },
+                  { action: 'navigate', url: '/ready' },
+                  { action: 'scroll', delayMs: 10, maxScrolls: 2 }
+                ],
+                expect: { status: 200, selector: '#ready' }
+              }
+            ]
+          }).run();
+          assert.equal(receivedCredential, journeyCredential);
+          assert.ok(loginCookie.includes('journey=authenticated'));
+          assert.equal(report.summary.criteriaSatisfied, 1);
+          assert.equal(report.summary.navigationCompleted, 4);
+          assert.equal(report.visits[0].steps.length, 6);
+          assert.ok(report.visits[0].steps.every(step => step.outcome === 'passed'));
+          assert.ok(!JSON.stringify(report).includes(journeyCredential));
+        }
+      );
 
       const configFile = path.join(directory, 'config.json');
       const urlsFile = path.join(directory, 'urls.json');
@@ -199,6 +287,25 @@ test(
           onHang = undefined;
         }
       }
+      await t.test(
+        'CLI duration limit stops a partial journey with exit 0 and a persisted report',
+        async () => {
+          await fs.writeFile(
+            configFile,
+            JSON.stringify({ ...config, urlsFile, reportFile, durationMs: 5000 })
+          );
+          const result = await cli([
+            { url: `${origin}/ready`, steps: [{ action: 'wait', ms: 60000 }] }
+          ]);
+          assert.equal(result.code, 0, result.output);
+          assert.equal(result.report.status, 'completed');
+          assert.equal(result.report.summary.durationReached, true);
+          assert.equal(result.report.schedule.stopReason, 'duration_elapsed');
+          assert.equal(result.report.visits[0].outcome, 'duration_limit');
+          assert.equal(result.report.visits[0].steps[0].outcome, 'stopped');
+          await fs.writeFile(configFile, JSON.stringify({ ...config, urlsFile, reportFile }));
+        }
+      );
       await t.test('CLI status mismatch exits 1 and saves final partial evidence', async () => {
         const result = await cli([
           { url: `${origin}/ready?token=cli-secret`, expect: { status: 403 } }

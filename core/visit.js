@@ -1,23 +1,33 @@
 // Scope: generate browser traffic only for authorized labs and consented PoCs.
-// One visit: page/context creation, navigation, a soft network-idle wait, scrolling,
-// dwell time, success criteria, cleanup, and classification into a report record.
+// One visit: page/context creation, navigation, a soft network-idle wait, then either the
+// default scroll or the entry's journey steps, dwell time, success criteria, cleanup, and
+// classification into a report record.
 const { setTimeout: sleep } = require('node:timers/promises');
 const { closeResource } = require('../adapters/browser');
 const { observeResponse, checkCriteria } = require('./criteria');
 const { scrollPage } = require('./scroll');
-const { redactUrl, errorDetails } = require('../report/reporting');
+const { runSteps } = require('./journeys');
+const { waitForNetworkIdle, loadOptions } = require('./navigation');
+const { isDurationLimit } = require('./scheduling');
+const { createRedactor, errorDetails } = require('../report/reporting');
 const { asError, combineErrors, CleanupError } = require('./errors');
 const { VisitOutcome, Stage, classifyVisit } = require('./outcomes');
 
-/** Resolves true once at most 2 connections stay open for 500 ms, false at the deadline. */
-async function waitForNetworkIdle(page, timeoutMs, signal) {
-  if (timeoutMs === 0) return null;
-  try {
-    await page.waitForNetworkIdle({ idleTime: 500, concurrency: 2, timeout: timeoutMs, signal });
-    return true;
-  } catch (error) {
-    if (signal?.aborted || error?.name !== 'TimeoutError') throw error;
-    return false;
+const plainRedactor = createRedactor();
+
+/**
+ * Close the browser's unused about:blank startup tabs once the first visit's page is open,
+ * so a visible browser keeps a window. Tabs with content are left alone.
+ */
+async function closeStartupPages(startupPages, timeoutMs, signal) {
+  for (const startupPage of startupPages.splice(0)) {
+    if (startupPage.isClosed() || startupPage.url() !== 'about:blank') continue;
+    try {
+      await closeResource(startupPage, 'Startup page', timeoutMs);
+    } catch (error) {
+      signal?.throwIfAborted();
+      throw new CleanupError(asError(error));
+    }
   }
 }
 
@@ -50,11 +60,20 @@ async function closeVisit({ page, context }, failure, timeoutMs, signal) {
  * `failure` is the thrown error behind it if any (kept for error causes, never reported),
  * and `fatal` is true when cleanup failed, which must stop the run.
  */
-async function visit({ browser, entry, signal, config, logger }) {
-  const { url, expect } = typeof entry === 'string' ? { url: entry } : entry;
+async function visit({
+  browser,
+  entry,
+  signal,
+  config,
+  logger,
+  redactor = plainRedactor,
+  startupPages = []
+}) {
+  const { url, name, steps, expect } = typeof entry === 'string' ? { url: entry } : entry;
   const started = performance.now();
   const result = {
-    url: redactUrl(url),
+    url: redactor.url(url),
+    ...(name === undefined ? {} : { name: redactor.text(name) }),
     finalUrl: null,
     startedAt: new Date().toISOString(),
     finishedAt: null,
@@ -62,43 +81,66 @@ async function visit({ browser, entry, signal, config, logger }) {
     navigationMs: null,
     httpStatus: null,
     navigationCompleted: false,
+    navigationCount: 0,
     networkIdle: null,
     scroll: null,
     outcome: VisitOutcome.ERROR,
+    ...(steps === undefined ? {} : { steps: [] }),
     criteria: [],
     error: null
+  };
+  // Every awaited navigation, the first and any a journey makes. The last one sets the status.
+  const noteNavigation = (response, elapsedMs) => {
+    result.navigationCompleted = true;
+    result.navigationCount++;
+    result.navigationMs = (result.navigationMs ?? 0) + elapsedMs;
+    // A same-document navigation has no response and keeps the last HTTP status.
+    if (response) result.httpStatus = response.status();
   };
   const resources = {};
   let observation;
   let failure;
   let stage = Stage.PAGE_CREATION;
+  // Whether the run was already stopped when this visit failed. A stop that only arrives
+  // during cleanup must not turn an earlier real failure into an interruption.
+  let stoppedAtFailure = false;
   try {
     signal?.throwIfAborted();
     if (config.sessionMode === 'isolated') resources.context = await browser.createBrowserContext();
     signal?.throwIfAborted();
     const page = (resources.page = await (resources.context ?? browser).newPage());
     signal?.throwIfAborted();
-    observation = observeResponse(page, expect?.response);
-    if (config.logging) logger.log(`Opening URL ${redactUrl(url)}`);
+    await closeStartupPages(startupPages, config.shutdownTimeoutMs, signal);
+    if (!config.headless) await page.bringToFront?.();
+    signal?.throwIfAborted();
+    observation = observeResponse(page, expect?.response, redactor);
+    if (config.logging) logger.log(`Opening URL ${redactor.url(url)}`);
     stage = Stage.NAVIGATION;
     const navigationStarted = performance.now();
-    // The load event is the hard condition. Pages with polling or streaming may never go
-    // idle, so network idle is only a bounded soft wait that never fails the visit.
-    const response = await page.goto(url, {
-      waitUntil: 'load',
-      timeout: config.navigationTimeoutMs
-    });
-    result.navigationCompleted = true;
-    result.navigationMs = Math.round(performance.now() - navigationStarted);
-    result.httpStatus = response?.status() ?? null;
+    const response = await page.goto(url, loadOptions(config.navigationTimeoutMs));
+    noteNavigation(response, Math.round(performance.now() - navigationStarted));
     result.networkIdle = await waitForNetworkIdle(page, config.networkIdleTimeoutMs, signal);
-    stage = Stage.INTERACTION;
-    // Step through the page so lazy content and scroll-depth analytics can fire.
-    result.scroll = await scrollPage(
-      page,
-      { pauseMs: config.scrollPauseMs, maxSteps: config.scrollMaxSteps },
-      signal
-    );
+    if (steps) {
+      // A journey replaces the default scroll; it can include its own scroll steps.
+      stage = Stage.JOURNEY;
+      await runSteps({
+        page,
+        steps,
+        config,
+        signal,
+        onNavigation: noteNavigation,
+        records: result.steps,
+        redactor
+      });
+    } else {
+      stage = Stage.INTERACTION;
+      // Step through the page so lazy content and scroll-depth analytics can fire.
+      result.scroll = await scrollPage(
+        page,
+        { pauseMs: config.scrollPauseMs, maxSteps: config.scrollMaxSteps },
+        signal
+      );
+    }
     await sleep(config.waitTime, undefined, { signal });
     if (expect) {
       stage = Stage.CRITERIA;
@@ -108,17 +150,19 @@ async function visit({ browser, entry, signal, config, logger }) {
         result.httpStatus,
         observation,
         config.criteriaTimeoutMs,
-        signal
+        signal,
+        redactor
       );
       signal?.throwIfAborted();
     }
   } catch (error) {
     failure = asError(error);
+    stoppedAtFailure = Boolean(signal?.aborted);
   } finally {
     observation?.close();
     if (resources.page) {
       try {
-        result.finalUrl = redactUrl(resources.page.url?.() || url);
+        result.finalUrl = redactor.url(resources.page.url?.() || url);
       } catch {
         result.finalUrl = null;
       }
@@ -131,11 +175,20 @@ async function visit({ browser, entry, signal, config, logger }) {
     stage,
     failure,
     criteria: result.criteria,
-    aborted: Boolean(signal?.aborted)
+    journey: steps !== undefined,
+    aborted: stoppedAtFailure,
+    durationLimit: isDurationLimit(signal)
   });
   result.outcome = outcome;
-  if (category)
-    result.error = errorDetails(failure ?? 'Success criteria were not satisfied', category);
+  if (category) {
+    // A planned stop reports its own reason, not the browser error it caused.
+    const cause = outcome === VisitOutcome.DURATION_LIMIT ? signal.reason : failure;
+    result.error = errorDetails(
+      cause ?? 'Success criteria were not satisfied',
+      category,
+      redactor.text
+    );
+  }
   return { result, failure, fatal: failure instanceof CleanupError };
 }
 

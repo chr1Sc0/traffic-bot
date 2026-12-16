@@ -41,10 +41,13 @@ class VisitError extends Error {
   }
 }
 
-/** The run failed; `report` holds the partial evidence collected so far. */
+/**
+ * The run failed; `report` holds the partial evidence collected so far. The message is
+ * redacted with `redact`, which also masks the values a journey filled in.
+ */
 class RunError extends Error {
-  constructor(cause, report) {
-    super(cause.message, { cause });
+  constructor(cause, report, redact = message => message) {
+    super(redact(cause.message), { cause });
     this.name = 'RunError';
     this.report = report;
   }

@@ -4,6 +4,26 @@ All notable changes to this project are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [2.1.0] - 2026-12-16
+
+### Added
+
+- Multi-step journeys: a URL entry can carry a `name` and `steps` with the actions
+  `navigate`, `click`, `fill`, `wait` and `scroll`. Fill values can reference
+  environment variables, and those values are masked in reports and logs.
+- Scheduling: `startAt`, `durationMs` and `visitIntervalMs`. A duration that ends is
+  a planned stop with exit code 0.
+- `stepTimeoutMs` for journey steps that do not navigate.
+- The unused `about:blank` startup tab is closed, and visible runs bring each visit
+  page to the front.
+
+### Changed
+
+- Reports use `schemaVersion` 3, with a `schedule` block, `summary.durationReached`,
+  per-step records and new outcomes and error categories. See "Structured reports".
+- A `scroll` step defaults to `scrollPauseMs` and `scrollMaxSteps` (250 ms, 100
+  steps) instead of the 100 ms pause of the earlier unreleased journey work.
+
 ## [2.0.0] - 2026-12-15
 
 ### Breaking changes
@@ -52,4 +72,5 @@ All notable changes to this project are recorded here. The format follows
 - Configuration validation, a portable browser CLI, success criteria, session modes,
   structured JSON reports, container packaging and CI.
 
-[2.0.0]: https://github.com/chr1Sc0/traffic-bot/compare/ebee4cf...main
+[2.1.0]: https://github.com/chr1Sc0/traffic-bot/compare/90d1498...main
+[2.0.0]: https://github.com/chr1Sc0/traffic-bot/compare/ebee4cf...90d1498

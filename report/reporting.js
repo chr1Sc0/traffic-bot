@@ -32,14 +32,41 @@ function redactText(value) {
     );
 }
 
-function errorDetails(error, category) {
-  return { category, message: redactText(error?.message ?? error) };
+function errorDetails(error, category, redact = redactText) {
+  return { category, message: redact(error?.message ?? error) };
+}
+
+/**
+ * Redaction that also masks known secret values, such as the values a journey fills in.
+ * Each value is masked as written, URL-encoded (both space forms) and JSON-escaped,
+ * longest first so a value containing another is masked whole.
+ */
+function createRedactor(values = []) {
+  const variants = [
+    ...new Set(
+      values
+        .filter(Boolean)
+        .flatMap(value => [
+          value,
+          encodeURIComponent(value),
+          encodeURIComponent(value).replace(/%20/g, '+'),
+          JSON.stringify(value).slice(1, -1)
+        ])
+    )
+  ].sort((a, b) => b.length - a.length);
+  const mask = value =>
+    variants.reduce((text, secret) => text.split(secret).join('REDACTED'), value);
+  return {
+    text: value => mask(redactText(value)),
+    url: value => (value ? mask(redactUrl(value)) : value)
+  };
 }
 
 function createReport(config) {
   return {
-    // Schema 2 renamed the criteria_mismatch error category to criteria_failed.
-    schemaVersion: 2,
+    // Schema 2 renamed the criteria_mismatch error category to criteria_failed. Schema 3
+    // added journey steps, scheduling, and the outcomes and categories that go with them.
+    schemaVersion: 3,
     runId: randomUUID(),
     startedAt: new Date().toISOString(),
     finishedAt: null,
@@ -57,6 +84,9 @@ function createReport(config) {
       [
         'iterations',
         'intervalMs',
+        'visitIntervalMs',
+        'startAt',
+        'durationMs',
         'continueOnError',
         'waitTime',
         'scrollPauseMs',
@@ -66,6 +96,7 @@ function createReport(config) {
         'networkIdleTimeoutMs',
         'shutdownTimeoutMs',
         'criteriaTimeoutMs',
+        'stepTimeoutMs',
         'sessionMode',
         'stealth',
         'headless',
@@ -83,7 +114,14 @@ function createReport(config) {
       failed: 0,
       interrupted: false,
       navigationCompleted: 0,
-      criteriaSatisfied: 0
+      criteriaSatisfied: 0,
+      durationReached: false
+    },
+    schedule: {
+      plannedStartAt: config.startAt,
+      activeStartedAt: null,
+      deadlineAt: null,
+      stopReason: null
     },
     visits: [],
     omittedVisits: 0,
@@ -116,4 +154,12 @@ async function writeReport(filename, report) {
   }
 }
 
-module.exports = { redactUrl, redactText, errorDetails, createReport, appendVisit, writeReport };
+module.exports = {
+  redactUrl,
+  redactText,
+  errorDetails,
+  createRedactor,
+  createReport,
+  appendVisit,
+  writeReport
+};

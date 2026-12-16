@@ -13,6 +13,8 @@ function printSummary(report) {
   console.log(
     `Evidence: ${result.navigationCompleted} navigation(s) completed; ${result.criteriaSatisfied} visit(s) satisfied explicit criteria.`
   );
+  if (result.durationReached)
+    console.log('Configured run duration reached; the partial visit was kept in the report.');
   if (report.omittedVisits)
     console.log(
       `Retained ${report.visits.length} visit details; ${report.omittedVisits} older details omitted.`

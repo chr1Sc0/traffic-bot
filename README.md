@@ -83,6 +83,10 @@ A minimal configuration file can be `{}`. For example:
 | --- | --- | --- |
 | `iterations` | `1`; `0` repeats until stopped | `--iterations N` |
 | `intervalMs` | `0` | `--interval-ms MS` |
+| `visitIntervalMs` | `0` | `--visit-interval-ms MS` |
+| `startAt` | `null` (start now) | `--start-at TIMESTAMP` or `--start-at now` |
+| `durationMs` | `0` (no duration limit) | `--duration-ms MS` |
+| `stepTimeoutMs` | `10000` | `--step-timeout-ms MS` |
 | `continueOnError` | `false` | `--continue-on-error` |
 | `shutdownTimeoutMs` | `5000` | `--shutdown-timeout-ms MS` |
 | `waitTime` | `500` | `--wait-ms MS` |
@@ -124,7 +128,7 @@ since 2023. Both are pinned to exact versions and checked by the real Chrome tes
 in CI. Run with `--no-stealth` to see whether a problem comes from the plugin.
 
 Time values are integer milliseconds up to 2147483647. Launch, navigation, and
-cleanup/criteria timeouts must be positive; other delays may be zero. `iterations` accepts
+cleanup/criteria/step timeouts must be positive; other delays may be zero. `iterations` accepts
 non-negative safe integers. Viewport dimensions must be integers from 1 to 16384;
 JSON `null` selects the native browser window size.
 
@@ -231,9 +235,10 @@ checked concurrently for up to `criteriaTimeoutMs`. This timeout is separate fro
 selector syntax produces a criterion error at runtime; `--validate` checks the
 configuration shape without loading a browser.
 
-Visit outcomes are `navigation_completed`, `criteria_satisfied`, `criteria_failed`
-(status mismatch), `criteria_timeout`, `error`, or `interrupted`. Per-criterion
-outcomes are `passed`, `failed`, `timed_out`, `error`, or `interrupted`. When several criteria
+Visit outcomes are `navigation_completed`, `journey_completed`, `criteria_satisfied`,
+`criteria_failed` (status mismatch), `criteria_timeout`, `step_timeout`,
+`duration_limit`, `error`, or `interrupted`. Per-criterion outcomes are `passed`,
+`failed`, `timed_out`, `error`, `interrupted`, or `stopped` (duration limit). When several criteria
 fail, all completed checks remain in the report. Navigation and verified-criteria
 counts are shown separately in the terminal.
 
@@ -262,14 +267,92 @@ report; `reachedEnd: false` means the step limit stopped the scroll. A pause of
 pause for slow pages. The worst-case scroll time per visit is roughly
 `scrollMaxSteps` times `scrollPauseMs`.
 
+## Multi-step journeys
+
+An entry can add a `name` and a non-empty `steps` array. The initial `url` opens
+first. The steps then run in order in the same page and browser context. `expect`
+checks the result after all steps and the configured `waitTime` dwell. A journey
+with steps replaces the automatic scroll; add a `scroll` step when you need one.
+Plain strings and entries without steps keep the normal scroll and dwell.
+
+```json
+{
+  "urls": [
+    {
+      "name": "Accept consent and browse",
+      "url": "https://www.example.com/",
+      "steps": [
+        { "action": "wait", "ms": 1000 },
+        { "action": "click", "selector": "#accept-cookies", "timeoutMs": 10000 },
+        { "action": "scroll", "delayMs": 400 },
+        { "action": "navigate", "url": "/products" },
+        { "action": "fill", "selector": "#search", "value": { "env": "LAB_SEARCH_TERM" } },
+        { "action": "click", "selector": "button[type=submit]", "waitForNavigation": true },
+        { "action": "wait", "selector": "#results" }
+      ],
+      "expect": { "status": 200, "selector": "#results" }
+    }
+  ]
+}
+```
+
+| Action | Required fields | Behavior |
+| --- | --- | --- |
+| `navigate` | `url` | Open an absolute HTTP(S) URL, or a root-relative path resolved against the current page. Waits for `load`, then the soft network-idle wait. |
+| `fill` | `selector`, `value` | Replace a field's contents with a Puppeteer locator. A value is a string or an environment reference such as `{ "env": "LAB_PASSWORD" }`. |
+| `click` | `selector` | Click with a locator. Set `waitForNavigation: true` for a click that loads a new page. |
+| `wait` | Exactly one of `selector` or `ms` | Wait for a visible element, or pause for a fixed time. |
+| `scroll` | None | Stepped scroll, as described in "Scrolling". Optional `maxScrolls` (default `scrollMaxSteps`) and `delayMs` (default `scrollPauseMs`). |
+
+The navigation wait is armed before the click, so a fast form submission is not
+missed. For an in-page update without a new document, leave out `waitForNavigation`
+and follow the click with a selector wait. Locator actions wait for a usable
+element. Steps that navigate get `navigationTimeoutMs` plus `networkIdleTimeoutMs`;
+other steps get `stepTimeoutMs`. A positive `timeoutMs` on a step overrides that
+deadline. A fixed wait uses its `ms` and does not accept `timeoutMs`. Every step can
+still be cancelled by a signal or by the duration limit.
+
+The first failed step stops that journey and closes its page or context. With
+`continueOnError`, the next entry can run; a cleanup failure still stops the run.
+Reports keep the completed steps and the step that failed or stopped. Steps that
+never started are absent. A journey can hold up to 1000 steps. `maxScrolls` is a
+positive integer up to 10000.
+
+The final HTTP status criterion uses the last awaited HTTP navigation, including a
+form submission that redirects. A same-document navigation does not replace it.
+Response criteria observe the whole journey, from before the first navigation.
+`summary.navigationCompleted` counts every awaited navigation, including those
+inside journeys.
+
+Set referenced variables in your shell or deployment before you run or validate.
+A missing variable fails before the browser starts. Values are read once per run.
+`LAB_*` names keep inputs apart from the strict `TRAFFIC_BOT_*` configuration
+namespace. No `.env` file is loaded. With Compose, forward only the variables you
+need:
+
+```console
+docker compose run --rm -e LAB_PASSWORD traffic-bot --urls-file /config/data.json
+```
+
+Filled values are never stored in step records. Known filled values are also masked
+in error text, requested and final URLs, criteria observations and log lines.
+Selectors and inputs are left out of step records; `index` and `action` identify the
+step in your file. The usual URL and credential redaction still applies. Use
+environment references for secrets, not values in a JSON file or on the command line.
+
 ## Session modes
 
 `shared` is the default: all pages and passes use the browser's default context,
 sharing cookies and local storage. This models a returning visitor or journey.
-`isolated` creates a fresh browser context for each visit and closes it afterward,
+`isolated` creates a fresh browser context for each visit or journey and closes it afterward,
 including after errors. Cookies/cache/storage are separated between visits, even
-when the same URL is repeated. Both modes reuse one browser process and support
+when the same URL is repeated. The steps of one journey always share a context, so
+a login carries across its pages. Both modes reuse one browser process and support
 the existing stealth option; isolation does not change the machine's network identity.
+
+In visible mode, Chrome shows isolated contexts in separate windows. The runner
+closes its unused `about:blank` startup tab once the first visit page opens, and
+brings each visit page to the front.
 
 ```console
 npm start -- --session-mode isolated --iterations 3
@@ -299,18 +382,27 @@ Each report contains:
   and TLS/sandbox exceptions. Raw browser arguments and customer file locations are omitted.
 - `summary`: completed iterations, succeeded/failed visits, interruption state,
   total completed navigations, and visits satisfying explicit criteria.
-- `visits`: iteration/index, redacted requested/final URLs, HTTP status, navigation
-  and total duration, whether the network went idle, scroll steps and whether the
-  page end was reached, outcome,
-  criteria results, and categorized errors.
+- `visits`: iteration/index, optional journey `name`, redacted requested/final URLs,
+  HTTP status, awaited navigation count and duration, total duration, whether the
+  network went idle, scroll steps and whether the page end was reached, outcome,
+  per-step timings and outcomes (`steps`, journeys only), criteria results, and
+  categorized errors.
+- `schedule`: planned start, actual active start, duration deadline, and stop
+  reason (`iterations_completed`, `duration_elapsed`, `signal`, or `error`).
+  `summary.durationReached` tells a planned duration stop apart from an interruption.
 - `errors`: fatal run/cleanup/report errors; `omittedVisits`: number of older visit
   details discarded by the retention limit.
 
-The current `schemaVersion` is 2. Schema 2 renamed the `criteria_mismatch` error
+The current `schemaVersion` is 3. Schema 3 adds the `schedule` block,
+`summary.durationReached`, `settings.visitIntervalMs`, `startAt`, `durationMs` and
+`stepTimeoutMs`, and the visit fields `name`, `navigationCount` and `steps`. It also
+adds the journey outcomes and the `journey_step_error`, `journey_step_timeout`,
+`duration_limit` and `schedule_error` error categories. Schema 2 renamed the `criteria_mismatch` error
 category to `criteria_failed`, matching the visit outcome of the same name. The
 criteria error categories are `criteria_failed`, `criteria_timeout`, and `criteria_error`.
 
-The JSON file is checkpointed before browser launch and after every visit, then
+The JSON file is checkpointed before waiting for a scheduled start, before browser
+launch, and after every complete or stopped visit, then
 finalized on completion, failure, or handled interruption. Each checkpoint is
 written to a temporary file with owner-only permissions and renamed into place,
 so readers see complete JSON. A hard kill or power loss can leave the last
@@ -320,7 +412,8 @@ A report-write failure stops execution and is reported as an error.
 `reportMaxVisits` bounds memory and file size by retaining the latest visits
 (default 1000). Aggregate counts still cover the entire run. Increase this limit
 when a finite experiment needs every visit recorded; this is a bounded snapshot,
-not an unlimited event archive.
+not an unlimited event archive. Journey steps stay in memory until their journey
+ends; they are not checkpointed one by one.
 
 Redaction removes all query values, URL fragments, and URL username/password
 fields, including in browser errors and matching network-response URLs. Common
@@ -360,6 +453,45 @@ visit errors), `130` for Ctrl+C, and `143` for SIGTERM. Failures are printed eve
 when `logging` is false. Completed, interrupted, and failed runs print a summary
 when a report has been initialized; an interrupted
 pass is not counted as a completed iteration.
+
+## Traffic scheduling
+
+Scheduling runs inside the CLI or container process. Keep that process running
+while it waits; settings and environment inputs are read at startup.
+
+```console
+npm start -- --iterations 3 --visit-interval-ms 1000 --interval-ms 5000
+npm start -- --iterations 0 --duration-ms 60000 --visit-interval-ms 2000
+npm start -- --start-at 2027-01-15T09:00:00+01:00 --duration-ms 60000
+```
+
+`visitIntervalMs` adds a gap after one visit or journey ends and before the next
+starts, also across pass boundaries. `intervalMs` stays an extra gap between passes,
+so both delays add up at a pass boundary. Neither adds a trailing delay once the
+iteration count is complete. Visits never run in parallel; these settings pace
+visits, they do not set an HTTP request rate.
+
+`startAt` takes a complete ISO timestamp with seconds and an explicit `Z` or numeric
+offset. It is stored in UTC. Invalid dates and local times without an offset are
+rejected. A start time in the past starts at once. `--start-at now` clears a
+scheduled start from a lower-precedence source. Long waits are split so Node timers
+do not overflow. No browser runs while waiting, and an interruption writes an
+interrupted report without sending traffic.
+
+`durationMs: 0` disables the limit. A positive duration starts after the scheduled
+wait and covers browser launch, visits, dwell and pacing delays. The first bound
+reached, iteration count or duration, ends the work. When the duration ends, the
+active visit is cancelled and Chrome stops. This is a planned stop: a run with no
+other errors exits 0 with `status: "completed"`, `schedule.stopReason:
+"duration_elapsed"` and `summary.durationReached: true`. The partial visit has
+`outcome: "duration_limit"`, and an active step or criterion is `stopped`. That visit
+counts neither as a success nor as a failure. Earlier failures still fail the run.
+A signal stays distinct and keeps exit code 130 or 143.
+
+The duration is a cancellation deadline, not a hard kill. Browser launch may need to
+settle, and bounded cleanup and the final report write can finish afterward. Report
+timestamps cover the whole process run, including the scheduled wait and cleanup;
+`schedule.activeStartedAt` marks when the duration budget began.
 
 ## Configuration removed in 2.0.0
 
@@ -529,7 +661,8 @@ pinned Node version. To hide the one-time formatting commit from `git blame`, ru
 `git config blame.ignoreRevsFile .git-blame-ignore-revs` once.
 
 Tests use fake browsers and temporary files and send no traffic to external targets.
-They cover configuration, precedence, CLI options, criteria, session/context cleanup,
+They cover configuration, precedence, CLI options, criteria, journeys, scheduling,
+session/context cleanup,
 reporting/redaction, repetition, failure handling, and OS-signal handling.
 
 For real Chrome checks against a localhost fixture (no external website traffic):
@@ -541,7 +674,9 @@ npm run test:browser
 This requires the matching managed Chrome to be installed. If you use an alternate
 Puppeteer cache directory, set `PUPPETEER_CACHE_DIR` for both browser installation
 and the test command. The integration suite verifies real cookies/local-storage
-isolation, selector/response criteria, redirects, JSON reports, and CLI interruption.
+isolation, a login journey with environment inputs, startup tab cleanup,
+selector/response criteria, redirects, JSON reports, duration limits, and CLI
+interruption.
 
 Puppeteer 25 and later remove the vulnerable `extract-zip`, FTP proxy, and `js-yaml` chains.
 Removing Forever eliminates its legacy watcher/configuration chains. The Glob 14
@@ -556,8 +691,9 @@ GHSA-37g9-w4hg-h9qr (unbounded automatic pong responses).
 - `config/`: `schema.js` (settings catalog, defaults, validation, help text),
   `sources.js` (file, environment, and CLI layers merged by precedence), `urls.js`
   (URL lists and success criteria), and `index.js`, the public facade.
-- `core/`: `runner.js` (the run loop), `visit.js` (one visit), `scroll.js`,
-  `criteria.js`, `outcomes.js` (report vocabulary), and `errors.js`.
+- `core/`: `runner.js` (the run loop), `visit.js` (one visit), `journeys.js`
+  (journey steps), `scheduling.js` (start time and duration), `navigation.js`
+  (load and network-idle waits), `scroll.js`, `criteria.js`, `outcomes.js` (report vocabulary), and `errors.js`.
 - `adapters/browser.js`: the only module that loads Puppeteer; it maps settings to
   launch options and closes browser resources with a deadline.
 - `report/reporting.js`: JSON reports and redaction.
