@@ -14,7 +14,7 @@ const {
   validateValue
 } = require('./schema');
 const { readJson } = require('./json');
-const { validateUrls, loadUrls, resolveJourneyInputs } = require('./urls');
+const { validateUrls, loadUrls, resolveJourneyInputs, checkAllowedHosts } = require('./urls');
 
 // Removed in 2.0.0; name the replacement for each old option so users can migrate.
 const LEGACY_BROWSER_OPTIONS =
@@ -64,7 +64,7 @@ function textValue(key, value, label) {
     if (!match) throw new Error(`${label} must be WIDTHxHEIGHT or native`);
     return { width: Number(match[1]), height: Number(match[2]) };
   }
-  if (type === 'array') {
+  if (type === 'array' || type === 'hosts') {
     try {
       return JSON.parse(value);
     } catch {
@@ -147,8 +147,12 @@ function resolveConfig({
  */
 function resolveSettings({ config = {}, urls } = {}) {
   const settings = resolved.has(config) ? config : resolveConfig({ file: config });
-  if (urls !== undefined && resolved.has(urls)) return { config: settings, urls };
+  if (urls !== undefined && resolved.has(urls)) {
+    checkAllowedHosts(urls, settings.allowedHosts);
+    return { config: settings, urls };
+  }
   const list = urls === undefined ? loadUrls(settings.urlsFile) : validateUrls(urls);
+  checkAllowedHosts(list, settings.allowedHosts);
   resolved.add(list);
   return { config: settings, urls: list };
 }
@@ -162,7 +166,7 @@ function parseCli(args) {
   for (const spec of Object.values(SETTINGS)) {
     options[spec.flag] = {
       type: spec.type === 'boolean' ? 'boolean' : 'string',
-      ...(spec.type === 'array' ? { multiple: true } : {})
+      ...(['array', 'hosts'].includes(spec.type) ? { multiple: true } : {})
     };
   }
   const { values } = parseArgs({ args, options, allowNegative: true });
@@ -171,7 +175,7 @@ function parseCli(args) {
   for (const [key, spec] of Object.entries(SETTINGS)) {
     const value = values[spec.flag];
     if (value !== undefined)
-      cli[key] = ['boolean', 'array'].includes(spec.type)
+      cli[key] = ['boolean', 'array', 'hosts'].includes(spec.type)
         ? value
         : textValue(key, value, `--${spec.flag}`);
   }

@@ -1,0 +1,81 @@
+#cloud-config
+# Written once at first boot. Nothing here can change infrastructure: the machine holds
+# only a bucket key, a read-only registry token and the policy public key.
+users:
+  - name: traffic-bot
+    uid: "1000"
+    shell: /usr/sbin/nologin
+    lock_passwd: true
+    no_create_home: false
+    homedir: /var/lib/traffic-bot
+
+package_update: true
+package_upgrade: true
+packages:
+  - docker.io
+  - nodejs
+  - unattended-upgrades
+
+write_files:
+  - path: /etc/docker/daemon.json
+    permissions: "0644"
+    content: |
+      {"log-driver": "local", "log-opts": {"max-size": "10m", "max-file": "3"}}
+  - path: /etc/traffic-bot/fleet.env
+    permissions: "0600"
+    content: |
+      FLEET_REGION=${region}
+      FLEET_ENDPOINT=${endpoint}
+      FLEET_BUCKET=${bucket}
+      FLEET_ACCESS_KEY_ID=${access_key}
+      FLEET_SECRET_ACCESS_KEY=${secret_key}
+      FLEET_PUBLIC_KEY_FILE=/etc/traffic-bot/policy-public.pem
+      FLEET_STATE_DIR=/var/lib/traffic-bot
+  - path: /etc/traffic-bot/policy-public.pem
+    permissions: "0644"
+    content: ${jsonencode(policy_public_key)}
+  - path: /etc/traffic-bot/registry-token
+    permissions: "0600"
+    content: ${jsonencode(registry_token)}
+%{ for name, content in supervisor_files ~}
+  - path: /opt/traffic-bot-supervisor/${name}
+    permissions: "0644"
+    content: ${jsonencode(content)}
+%{ endfor ~}
+  - path: /etc/systemd/system/traffic-bot-supervisor.service
+    permissions: "0644"
+    content: |
+      [Unit]
+      Description=Traffic Bot fleet supervisor
+      After=network-online.target docker.service
+      Wants=network-online.target
+      Requires=docker.service
+
+      [Service]
+      User=traffic-bot
+      Group=traffic-bot
+      EnvironmentFile=/etc/traffic-bot/fleet.env
+      Environment=HOME=/var/lib/traffic-bot
+      ExecStart=/usr/bin/node /opt/traffic-bot-supervisor/index.js
+      Restart=always
+      RestartSec=30
+      # Leave time for the running batch to stop and write its report.
+      TimeoutStopSec=90
+      NoNewPrivileges=true
+      ProtectSystem=strict
+      ReadWritePaths=/var/lib/traffic-bot
+      ProtectHome=true
+      PrivateTmp=true
+
+      [Install]
+      WantedBy=multi-user.target
+
+runcmd:
+  - chown root:traffic-bot /etc/traffic-bot/fleet.env /etc/traffic-bot/registry-token
+  - chmod 0640 /etc/traffic-bot/fleet.env /etc/traffic-bot/registry-token
+  - install -d -o traffic-bot -g traffic-bot -m 0750 /var/lib/traffic-bot
+  - usermod -aG docker traffic-bot
+  - systemctl restart docker
+  - runuser -u traffic-bot -- sh -c 'docker login ghcr.io -u ${registry_username} --password-stdin < /etc/traffic-bot/registry-token'
+  - systemctl daemon-reload
+  - systemctl enable --now traffic-bot-supervisor.service

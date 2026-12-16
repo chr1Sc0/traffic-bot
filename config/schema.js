@@ -45,6 +45,31 @@ const SETTINGS = {
     default: 10000,
     help: 'Deadline for journey interactions'
   },
+  maxVisitsPerHour: {
+    flag: 'max-visits-per-hour',
+    type: 'integer',
+    default: 0,
+    max: 3600,
+    help: 'Cap on visit starts in any 60 minutes, with random gaps averaging 3600000/N ms; 0 disables'
+  },
+  allowedHosts: {
+    flag: 'allowed-host',
+    type: 'hosts',
+    default: [],
+    help: 'Exact host a page navigation may reach; repeat for each host. Empty allows any host'
+  },
+  markerHeader: {
+    flag: 'marker-header',
+    type: 'header',
+    default: null,
+    help: '"Name: value" header added to page navigations, with "; run=<runId>" appended'
+  },
+  userAgentSuffix: {
+    flag: 'user-agent-suffix',
+    type: 'marker',
+    default: null,
+    help: 'Text appended to the User-Agent header of page navigations'
+  },
   continueOnError: {
     flag: 'continue-on-error',
     type: 'boolean',
@@ -229,6 +254,17 @@ function validTimestamp(value) {
   return month >= 1 && month <= 12 && day >= 1 && day <= days.at(month - 1);
 }
 
+const HOST =
+  /^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/;
+// Visible ASCII and spaces only: these values go into HTTP headers.
+const MARKER_TEXT = /^[\x21-\x7e](?:[\x20-\x7e]{0,254}[\x21-\x7e])?$/;
+
+/** Split a validated "Name: value" marker header. */
+function parseHeader(value) {
+  const separator = value.indexOf(':');
+  return { name: value.slice(0, separator).trim(), value: value.slice(separator + 1).trim() };
+}
+
 function object(value, label) {
   if (!value || typeof value !== 'object' || Array.isArray(value))
     throw new Error(`${label} must be a JSON object`);
@@ -240,6 +276,37 @@ function validateValue(key, value, label) {
     throw new Error(
       `${label} must be an ISO timestamp with seconds and an explicit timezone, or null`
     );
+  if (spec.type === 'hosts') {
+    if (
+      !Array.isArray(value) ||
+      value.some(host => typeof host !== 'string' || !HOST.test(host)) ||
+      new Set(value).size !== value.length
+    )
+      throw new Error(`${label} must be an array of distinct lowercase host names`);
+  }
+  if (
+    spec.type === 'marker' &&
+    value !== null &&
+    (typeof value !== 'string' || !MARKER_TEXT.test(value))
+  )
+    throw new Error(`${label} must be 1 to 256 visible ASCII characters, or null`);
+  if (spec.type === 'header' && value !== null) {
+    const header = typeof value === 'string' && value.includes(':') ? parseHeader(value) : null;
+    if (
+      !header ||
+      !/^[A-Za-z0-9][A-Za-z0-9-]{0,63}$/.test(header.name) ||
+      !MARKER_TEXT.test(header.value)
+    )
+      throw new Error(
+        `${label} must be "Name: value" with a token name and visible ASCII value, or null`
+      );
+    if (
+      ['host', 'cookie', 'user-agent', 'referer', 'authorization'].includes(
+        header.name.toLowerCase()
+      )
+    )
+      throw new Error(`${label} must not replace the ${header.name} header`);
+  }
   if (spec.type === 'enum' && !spec.choices.includes(value))
     throw new Error(`${label} must be ${spec.choices.join(' or ')}`);
   if (spec.type === 'boolean' && typeof value !== 'boolean')
@@ -323,5 +390,6 @@ module.exports = {
   object,
   validTimestamp,
   validateValue,
+  parseHeader,
   helpText
 };

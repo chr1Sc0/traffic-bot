@@ -1,0 +1,86 @@
+name: Fleet policy
+
+# Validates the fleet policy on every change. On main, an enabled policy must also pass the
+# DNS TXT check; then the policy is signed and uploaded. A disabled policy (the kill switch)
+# is always published, whatever DNS says.
+on:
+  push:
+    branches: [main]
+    paths:
+      - policy/**
+      - supervisor/**
+      - scripts/policy.js
+      - config/**
+      - core/**
+      - .github/workflows/policy.yml
+  pull_request:
+    paths:
+      - policy/**
+      - supervisor/**
+      - scripts/policy.js
+      - config/**
+      - core/**
+      - .github/workflows/policy.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  # Never cancel a publish half way; the newest policy still wins because it runs last.
+  group: fleet-policy-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    name: Validate policy
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - name: Policy schema, limits, and bot acceptance of every batch
+        run: node scripts/policy.js validate
+      - name: DNS TXT verification (required when the policy is enabled)
+        run: node scripts/policy.js dns --if-enabled
+
+  publish:
+    name: Sign and upload policy
+    needs: validate
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: fleet
+    env:
+      HAS_SECRETS: ${{ secrets.POLICY_SIGNING_KEY != '' && secrets.FLEET_SECRET_ACCESS_KEY != '' }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - name: Skip until the fleet secrets exist
+        if: env.HAS_SECRETS != 'true'
+        run: echo "::notice::Fleet secrets are not set; the policy was validated but not published."
+      - name: Sign
+        if: env.HAS_SECRETS == 'true'
+        env:
+          POLICY_SIGNING_KEY: ${{ secrets.POLICY_SIGNING_KEY }}
+        run: node scripts/policy.js seal "$RUNNER_TEMP/policy.signed.json"
+      - name: Upload
+        if: env.HAS_SECRETS == 'true'
+        env:
+          FLEET_ENDPOINT: ${{ vars.FLEET_ENDPOINT }}
+          FLEET_BUCKET: ${{ vars.FLEET_BUCKET }}
+          FLEET_ACCESS_KEY_ID: ${{ secrets.FLEET_ACCESS_KEY_ID }}
+          FLEET_SECRET_ACCESS_KEY: ${{ secrets.FLEET_SECRET_ACCESS_KEY }}
+        run: node scripts/policy.js upload "$RUNNER_TEMP/policy.signed.json"

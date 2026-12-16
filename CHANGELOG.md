@@ -4,6 +4,17 @@ All notable changes to this project are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [2.2.0] - 2026-12-16
+
+### Added
+
+- `allowedHosts`: a URL list naming another host is refused before Chrome starts, and a
+  page navigation or redirect to another host is blocked and reported as
+  `host_not_allowed`.
+- `markerHeader` and `userAgentSuffix`: page navigations carry a synthetic-traffic
+  header, with the run id, and a User-Agent suffix. Subresources are untouched.
+- `maxVisitsPerHour`: an hourly cap on visit starts with random gaps between visits.
+
 ## [2.1.0] - 2026-12-16
 
 ### Added
@@ -72,5 +83,6 @@ All notable changes to this project are recorded here. The format follows
 - Configuration validation, a portable browser CLI, success criteria, session modes,
   structured JSON reports, container packaging and CI.
 
-[2.1.0]: https://github.com/chr1Sc0/traffic-bot/compare/90d1498...main
+[2.2.0]: https://github.com/chr1Sc0/traffic-bot/compare/cd1fba3...main
+[2.1.0]: https://github.com/chr1Sc0/traffic-bot/compare/90d1498...cd1fba3
 [2.0.0]: https://github.com/chr1Sc0/traffic-bot/compare/ebee4cf...90d1498

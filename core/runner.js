@@ -7,6 +7,7 @@ const { resolveSettings, resolveJourneyInputs } = require('../config/index');
 const { launchBrowser, launchOptions, closeResource } = require('../adapters/browser');
 const { visit } = require('./visit');
 const { createSchedule } = require('./scheduling');
+const { createPacer } = require('./pacing');
 const {
   errorDetails,
   createRedactor,
@@ -51,7 +52,8 @@ module.exports = class Bot {
     urls,
     launch = launchBrowser,
     logger = console,
-    env = process.env
+    env = process.env,
+    random = Math.random
   } = {}) {
     let settings = {};
     try {
@@ -64,7 +66,10 @@ module.exports = class Bot {
     this.launch = launch;
     this.logger = logger;
     this.env = env;
+    this.random = random;
     this.redactor = createRedactor();
+    // Set by run(): the run id and browser User-Agent the navigation guard uses.
+    this.guardOptions = {};
   }
 
   #checkSettings() {
@@ -84,7 +89,8 @@ module.exports = class Bot {
       config: this.config,
       logger: this.logger,
       redactor: this.redactor,
-      startupPages
+      startupPages,
+      guardOptions: this.guardOptions
     });
   }
 
@@ -109,6 +115,11 @@ module.exports = class Bot {
     // The run's own signal: aborted by externalSignal or when the duration ends.
     const { signal } = schedule;
     const started = performance.now();
+    const pacer = createPacer({
+      maxVisitsPerHour: this.config.maxVisitsPerHour,
+      visitIntervalMs,
+      random: this.random
+    });
     let browser;
     let closing;
     let failure;
@@ -142,13 +153,20 @@ module.exports = class Bot {
       signal.addEventListener('abort', interrupt, { once: true });
       signal.throwIfAborted();
       report.runtime.browserVersion = browser.version ? redact(await browser.version()) : null;
+      // The fallback base for the User-Agent suffix, without the headless marker.
+      const userAgent =
+        this.config.userAgentSuffix !== null && browser.userAgent
+          ? (await browser.userAgent()).replace('HeadlessChrome/', 'Chrome/')
+          : null;
+      this.guardOptions = { runId: report.runId, userAgent };
       // Only launch-time tabs: a tab a journey opens is never closed as a startup tab.
       const startupPages = browser.pages ? await browser.pages() : [];
       for (let iteration = 0; iterations === 0 || iteration < iterations; iteration++) {
         for (const [index, entry] of journeys.entries.entries()) {
           // Pacing goes between visits, across passes too, never before the first one.
-          if (visited) await schedule.pause(visitIntervalMs);
+          if (visited) await schedule.pause(pacer.delay());
           signal.throwIfAborted();
+          pacer.started();
           visited = true;
           stage = Stage.VISIT;
           const visit = await this.visit(browser, entry, signal, startupPages);
