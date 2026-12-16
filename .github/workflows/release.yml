@@ -1,0 +1,98 @@
+name: Release image
+
+# On a version tag such as v2.2.0, build the runtime image natively for amd64 and arm64,
+# push it to the GitHub Container Registry, and print the multi-platform digest that the
+# fleet policy pins. Machines never pull by tag.
+on:
+  push:
+    tags: ['v*.*.*']
+
+permissions:
+  contents: read
+
+jobs:
+  amd64:
+    name: Build amd64
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      digest: ${{ steps.push.outputs.digest }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: The tag must match package.json
+        run: test "v$(node -p 'require("./package.json").version')" = "$GITHUB_REF_NAME"
+      - name: Log in to the GitHub Container Registry
+        run: echo "$GITHUB_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+      - name: Build and push by digest
+        id: push
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          docker buildx build --platform linux/amd64 --target runtime \
+            --provenance=false --metadata-file meta.json \
+            --output "type=image,name=${image},push-by-digest=true,name-canonical=true,push=true" .
+          echo "digest=$(node -p 'require("./meta.json")["containerimage.digest"]')" >> "$GITHUB_OUTPUT"
+
+  arm64:
+    name: Build arm64
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      digest: ${{ steps.push.outputs.digest }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: The tag must match package.json
+        run: test "v$(node -p 'require("./package.json").version')" = "$GITHUB_REF_NAME"
+      - name: Log in to the GitHub Container Registry
+        run: echo "$GITHUB_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+      - name: Build and push by digest
+        id: push
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          docker buildx build --platform linux/arm64 --target runtime \
+            --provenance=false --metadata-file meta.json \
+            --output "type=image,name=${image},push-by-digest=true,name-canonical=true,push=true" .
+          echo "digest=$(node -p 'require("./meta.json")["containerimage.digest"]')" >> "$GITHUB_OUTPUT"
+
+  publish:
+    name: Tag the multi-platform image
+    needs: [amd64, arm64]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Log in to the GitHub Container Registry
+        run: echo "$GITHUB_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+      - name: Create the manifest list and report its digest
+        env:
+          AMD64: ${{ needs.amd64.outputs.digest }}
+          ARM64: ${{ needs.arm64.outputs.digest }}
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          docker buildx imagetools create -t "${image}:${GITHUB_REF_NAME#v}" \
+            "${image}@${AMD64}" "${image}@${ARM64}"
+          digest="$(docker buildx imagetools inspect "${image}:${GITHUB_REF_NAME#v}" --format '{{json .Manifest}}' | node -p 'JSON.parse(require("fs").readFileSync(0)).digest')"
+          {
+            echo "### Image for the fleet policy"
+            echo
+            echo '```'
+            echo "${image}@${digest}"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
