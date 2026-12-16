@@ -1,0 +1,114 @@
+{
+  "policyVersion": 1,
+  "serial": 1,
+  "enabled": false,
+  "expiresAt": "2026-12-31T00:00:00Z",
+  "image": null,
+  "domains": {
+    "christianscotti.com": "traffic-bot-verification=jv1BovTrISEB8oa95FpYhcT3",
+    "christianscotti.eu": "traffic-bot-verification=ogW82smOHHW8VeFWXlji3MIn"
+  },
+  "allowedHosts": [
+    "christianscotti.com",
+    "www.christianscotti.com",
+    "christianscotti.eu",
+    "www.christianscotti.eu"
+  ],
+  "marker": {
+    "header": "X-Synthetic-Traffic: traffic-bot",
+    "userAgentSuffix": "TrafficBot/2.2 (+https://www.christianscotti.com/)"
+  },
+  "visitsPerHour": 30,
+  "hourlyFactors": [
+    0.4, 0.4, 0.4, 0.4, 0.4, 0.5, 0.6, 0.8, 1, 1, 1.1, 1.1, 1.1, 1.2, 1.2, 1.2, 1.2, 1.1, 1, 1, 0.9,
+    0.8, 0.6, 0.5
+  ],
+  "batchMinutes": 5,
+  "bot": {
+    "sessionMode": "isolated",
+    "waitTime": 3000,
+    "navigationTimeoutMs": 30000,
+    "networkIdleTimeoutMs": 5000
+  },
+  "defaultSteps": [
+    { "action": "wait", "ms": 1000 },
+    { "action": "click", "selector": "#cc-main .cm__btn[data-role=\"all\"]", "timeoutMs": 10000 },
+    { "action": "scroll", "delayMs": 400 }
+  ],
+  "urls": [
+    {
+      "url": "https://www.christianscotti.com/",
+      "weight": 3,
+      "expect": {
+        "status": 200,
+        "selector": "html:not(.show--consent)",
+        "response": { "urlIncludes": "/o1zAnD/", "status": 200 }
+      }
+    },
+    {
+      "url": "https://www.christianscotti.com/blog",
+      "weight": 2,
+      "expect": {
+        "status": 200,
+        "selector": "html:not(.show--consent)",
+        "response": { "urlIncludes": "/o1zAnD/", "status": 200 }
+      }
+    },
+    {
+      "url": "https://www.christianscotti.com/apex-cname-client-gap",
+      "expect": {
+        "status": 200,
+        "selector": "html:not(.show--consent)",
+        "response": { "urlIncludes": "/o1zAnD/", "status": 200 }
+      }
+    },
+    {
+      "url": "https://www.christianscotti.com/attacking-ai-agents-api-clients",
+      "expect": {
+        "status": 200,
+        "selector": "html:not(.show--consent)",
+        "response": { "urlIncludes": "/o1zAnD/", "status": 200 }
+      }
+    },
+    {
+      "url": "https://www.christianscotti.com/document-metadata-cleaning",
+      "expect": {
+        "status": 200,
+        "selector": "html:not(.show--consent)",
+        "response": { "urlIncludes": "/o1zAnD/", "status": 200 }
+      }
+    },
+    {
+      "url": "https://www.christianscotti.com/three-walls-pqc-nginx",
+      "expect": {
+        "status": 200,
+        "selector": "html:not(.show--consent)",
+        "response": { "urlIncludes": "/o1zAnD/", "status": 200 }
+      }
+    },
+    {
+      "url": "https://www.christianscotti.com/trust-on-a-timer",
+      "expect": {
+        "status": 200,
+        "selector": "html:not(.show--consent)",
+        "response": { "urlIncludes": "/o1zAnD/", "status": 200 }
+      }
+    },
+    {
+      "url": "https://www.christianscotti.com/zero-downtime-symlink-deploys",
+      "expect": {
+        "status": 200,
+        "selector": "html:not(.show--consent)",
+        "response": { "urlIncludes": "/o1zAnD/", "status": 200 }
+      }
+    }
+  ],
+  "regions": {
+    "us-ord": { "timezone": "America/Chicago" },
+    "br-gru": { "timezone": "America/Sao_Paulo" },
+    "gb-lon": { "timezone": "Europe/London" },
+    "de-fra-2": { "timezone": "Europe/Berlin" },
+    "sg-sin-2": { "timezone": "Asia/Singapore" },
+    "jp-tyo-3": { "timezone": "Asia/Tokyo" }
+  }
+}
