@@ -1,0 +1,40 @@
+name: Infrastructure
+
+# Formats and validates the Terraform code. It never plans or applies: Terraform runs only
+# from Chris's laptop, with credentials that never reach CI.
+on:
+  push:
+    branches: [main]
+    paths: [infra/**, supervisor/**, .github/workflows/infra.yml]
+  pull_request:
+    paths: [infra/**, supervisor/**, .github/workflows/infra.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    name: Terraform format and validate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      TERRAFORM_VERSION: 1.14.3
+      TERRAFORM_SHA256: 178b2a602251bb68b94732aceca2cc1023d87597cb83dba92cab31b6689edb4d
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Install Terraform, checked against its published SHA-256
+        run: |
+          curl -fsSLo terraform.zip "https://releases.hashicorp.com/terraform/${TERRAFORM_VERSION}/terraform_${TERRAFORM_VERSION}_linux_amd64.zip"
+          echo "${TERRAFORM_SHA256}  terraform.zip" | sha256sum --check
+          unzip -q terraform.zip terraform -d "$RUNNER_TEMP/bin"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - run: terraform fmt -check -recursive infra
+      - name: Validate each configuration without a backend
+        run: |
+          for dir in infra/state infra/fleet; do
+            terraform -chdir="$dir" init -backend=false -input=false
+            terraform -chdir="$dir" validate
+          done

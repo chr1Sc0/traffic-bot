@@ -1,0 +1,4 @@
+# Copy to backend.hcl (ignored by Git) and run: terraform init -backend-config=backend.hcl
+# Export AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY with the state key from infra/state.
+bucket    = "traffic-bot-tfstate-CHANGE-ME"
+endpoints = { s3 = "https://es-mad-1.linodeobjects.com" }

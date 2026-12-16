@@ -116,3 +116,9 @@ data.local.json
 
 # Generated PoC reports
 reports/
+# Terraform: providers, state, and local backend or variable files with secrets.
+.terraform/
+*.tfstate
+*.tfstate.*
+backend.hcl
+*.tfvars

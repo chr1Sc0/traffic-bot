@@ -1,0 +1,12 @@
+# Copy to terraform.tfvars (ignored by Git). Export LINODE_TOKEN separately.
+bucket            = "traffic-bot-fleet-CHANGE-ME"
+policy_public_key = <<-EOT
+  -----BEGIN PUBLIC KEY-----
+  paste policy-public.pem here
+  -----END PUBLIC KEY-----
+EOT
+registry_username = "chr1Sc0"
+registry_token    = "a GitHub token with only read:packages"
+
+# Phase 1 pilot: one region only.
+regions = ["de-fra-2"]
