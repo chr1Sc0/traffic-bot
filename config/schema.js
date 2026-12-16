@@ -20,6 +20,31 @@ const SETTINGS = {
     default: 0,
     help: 'Delay between passes in milliseconds'
   },
+  visitIntervalMs: {
+    flag: 'visit-interval-ms',
+    type: 'integer',
+    default: 0,
+    help: 'Delay between visits and journeys, including across passes'
+  },
+  startAt: {
+    flag: 'start-at',
+    type: 'timestamp',
+    default: null,
+    help: 'ISO timestamp with a timezone to start at, or now to clear a scheduled start'
+  },
+  durationMs: {
+    flag: 'duration-ms',
+    type: 'integer',
+    default: 0,
+    help: 'Maximum active run duration including browser launch; 0 disables the limit'
+  },
+  stepTimeoutMs: {
+    flag: 'step-timeout-ms',
+    type: 'integer',
+    min: 1,
+    default: 10000,
+    help: 'Deadline for journey interactions'
+  },
   continueOnError: {
     flag: 'continue-on-error',
     type: 'boolean',
@@ -185,6 +210,25 @@ function deepFreeze(value) {
   return value;
 }
 
+/**
+ * A complete ISO timestamp with seconds and an explicit Z or numeric offset. Local times
+ * without a timezone are ambiguous, and Date.parse would silently roll over 2027-02-30.
+ */
+function validTimestamp(value) {
+  if (typeof value !== 'string') return false;
+  const match =
+    /^([+-]\d{6}|\d{4})-(\d{2})-(\d{2})T([01]\d|2[0-3]):([0-5]\d):([0-5]\d)(?:\.\d{1,3})?(Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/.exec(
+      value
+    );
+  if (!match || !Number.isFinite(Date.parse(value))) return false;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+  const days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+  return month >= 1 && month <= 12 && day >= 1 && day <= days.at(month - 1);
+}
+
 function object(value, label) {
   if (!value || typeof value !== 'object' || Array.isArray(value))
     throw new Error(`${label} must be a JSON object`);
@@ -192,6 +236,10 @@ function object(value, label) {
 
 function validateValue(key, value, label) {
   const spec = SETTINGS[key];
+  if (spec.type === 'timestamp' && value !== null && !validTimestamp(value))
+    throw new Error(
+      `${label} must be an ISO timestamp with seconds and an explicit timezone, or null`
+    );
   if (spec.type === 'enum' && !spec.choices.includes(value))
     throw new Error(`${label} must be ${spec.choices.join(' or ')}`);
   if (spec.type === 'boolean' && typeof value !== 'boolean')
@@ -267,11 +315,13 @@ function helpText() {
 
 module.exports = {
   ROOT,
+  MAX_DELAY,
   SETTINGS,
   environmentName,
   defaults,
   deepFreeze,
   object,
+  validTimestamp,
   validateValue,
   helpText
 };

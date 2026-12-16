@@ -3,7 +3,7 @@
 // directory would load the repository's config.json instead.
 const { helpText } = require('./schema');
 const { resolveConfig, resolveSettings, loadConfiguration } = require('./sources');
-const { validateUrls, loadUrls } = require('./urls');
+const { validateUrls, loadUrls, resolveJourneyInputs } = require('./urls');
 
 module.exports = {
   resolveConfig,
@@ -11,5 +11,6 @@ module.exports = {
   loadConfiguration,
   validateUrls,
   loadUrls,
+  resolveJourneyInputs,
   helpText
 };

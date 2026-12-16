@@ -14,7 +14,7 @@ const {
   validateValue
 } = require('./schema');
 const { readJson } = require('./json');
-const { validateUrls, loadUrls } = require('./urls');
+const { validateUrls, loadUrls, resolveJourneyInputs } = require('./urls');
 
 // Removed in 2.0.0; name the replacement for each old option so users can migrate.
 const LEGACY_BROWSER_OPTIONS =
@@ -45,7 +45,8 @@ function validateLayer(layer, label, baseDir) {
 function textValue(key, value, label) {
   if (
     (key === 'executablePath' && value === 'managed') ||
-    (key === 'reportFile' && value === 'none')
+    (key === 'reportFile' && value === 'none') ||
+    (key === 'startAt' && value === 'now')
   )
     return null;
   const type = SETTINGS[key].type;
@@ -103,6 +104,8 @@ function resolveConfig({
     ...validateLayer(environmentSettings(env), 'environment', cwd),
     ...validateLayer(cli, 'CLI', cwd)
   };
+  // One spelling for every source: equal instants compare equal and reports show UTC.
+  if (config.startAt !== null) config.startAt = new Date(config.startAt).toISOString();
   if (config.devtools && config.headless)
     throw new Error('devtools requires headless: false (or --debug)');
   if (config.executablePath !== null) {
@@ -196,7 +199,10 @@ function loadConfiguration({
   });
   if (config.reportFile === configFile)
     throw new Error('reportFile must not overwrite the configuration file');
-  return { ...resolveSettings({ config }), validate: parsed.validate };
+  const settings = resolveSettings({ config });
+  // Fail on a missing journey input now, so --validate catches it without launching Chrome.
+  resolveJourneyInputs(settings.urls, env);
+  return { ...settings, validate: parsed.validate };
 }
 
 module.exports = { resolveConfig, resolveSettings, parseCli, loadConfiguration, readJson };

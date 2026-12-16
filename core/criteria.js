@@ -1,9 +1,10 @@
 // Scope: success assertions for authorized browser-based PoCs.
 const { redactUrl, redactText } = require('../report/reporting');
 const { CriterionOutcome } = require('./outcomes');
+const { isDurationLimit } = require('./scheduling');
 
 /** Attach before navigation so fast beacons and redirects cannot be missed. */
-function observeResponse(page, expectation) {
+function observeResponse(page, expectation, redactor = { url: redactUrl }) {
   if (!expectation) return null;
   let matched;
   let notify;
@@ -13,7 +14,7 @@ function observeResponse(page, expectation) {
       response.url().includes(expectation.urlIncludes) &&
       (expectation.status === undefined || response.status() === expectation.status)
     ) {
-      matched = { url: redactUrl(response.url()), status: response.status() };
+      matched = { url: redactor.url(response.url()), status: response.status() };
       notify?.(matched);
     }
   };
@@ -49,7 +50,15 @@ function observeResponse(page, expectation) {
   };
 }
 
-async function checkCriteria(page, expect, status, observation, timeoutMs, signal) {
+async function checkCriteria(
+  page,
+  expect,
+  status,
+  observation,
+  timeoutMs,
+  signal,
+  redactor = { text: redactText }
+) {
   const checks = [];
   if (expect.status !== undefined)
     checks.push(
@@ -65,7 +74,12 @@ async function checkCriteria(page, expect, status, observation, timeoutMs, signa
       const observed = await operation();
       return { type, outcome: CriterionOutcome.PASSED, expected, observed };
     } catch (error) {
-      if (signal?.aborted) return { type, outcome: CriterionOutcome.INTERRUPTED, expected };
+      if (signal?.aborted) {
+        const outcome = isDurationLimit(signal)
+          ? CriterionOutcome.STOPPED
+          : CriterionOutcome.INTERRUPTED;
+        return { type, outcome, expected };
+      }
       const timedOut = error.name === 'TimeoutError';
       return {
         type,
@@ -78,7 +92,7 @@ async function checkCriteria(page, expect, status, observation, timeoutMs, signa
   }
   if (expect.selector !== undefined)
     checks.push(
-      check('visible_selector', redactText(expect.selector), async () => {
+      check('visible_selector', redactor.text(expect.selector), async () => {
         const element = await page.waitForSelector(expect.selector, {
           visible: true,
           timeout: timeoutMs,
@@ -93,7 +107,7 @@ async function checkCriteria(page, expect, status, observation, timeoutMs, signa
       check(
         'network_response',
         {
-          urlIncludes: redactText(expect.response.urlIncludes),
+          urlIncludes: redactor.text(expect.response.urlIncludes),
           ...(expect.response.status === undefined ? {} : { status: expect.response.status })
         },
         () => observation.wait(timeoutMs, signal)

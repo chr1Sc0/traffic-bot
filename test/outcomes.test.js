@@ -3,13 +3,16 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const {
   CriterionOutcome,
+  StepOutcome,
   VisitOutcome,
   Stage,
   ErrorCategory,
   RunStatus,
+  StopReason,
   stageErrorCategory,
   classifyVisit,
-  runStatus
+  runStatus,
+  stopReason
 } = require('../core/outcomes');
 const { CleanupError } = require('../core/errors');
 
@@ -17,13 +20,24 @@ const criterion = outcome => ({ type: 'http_status', outcome });
 const timeout = () => Object.assign(new Error('deadline'), { name: 'TimeoutError' });
 
 test('vocabularies are frozen and keep their report values', () => {
-  for (const vocabulary of [CriterionOutcome, VisitOutcome, Stage, ErrorCategory, RunStatus])
+  for (const vocabulary of [
+    CriterionOutcome,
+    StepOutcome,
+    VisitOutcome,
+    Stage,
+    ErrorCategory,
+    RunStatus,
+    StopReason
+  ])
     assert.ok(Object.isFrozen(vocabulary));
   assert.deepEqual(Object.values(VisitOutcome), [
     'navigation_completed',
+    'journey_completed',
     'criteria_satisfied',
     'criteria_failed',
     'criteria_timeout',
+    'step_timeout',
+    'duration_limit',
     'error',
     'interrupted'
   ]);
@@ -32,7 +46,21 @@ test('vocabularies are frozen and keep their report values', () => {
     'failed',
     'timed_out',
     'error',
-    'interrupted'
+    'interrupted',
+    'stopped'
+  ]);
+  assert.deepEqual(Object.values(StepOutcome), [
+    'passed',
+    'timed_out',
+    'error',
+    'interrupted',
+    'stopped'
+  ]);
+  assert.deepEqual(Object.values(StopReason), [
+    'iterations_completed',
+    'duration_elapsed',
+    'signal',
+    'error'
   ]);
   assert.ok(!Object.values(ErrorCategory).includes('criteria_mismatch'));
 });
@@ -128,4 +156,52 @@ test('run status prefers fatal errors, then interruption, then failed visits', (
     [{ fatal: false, interrupted: false, failedVisits: 0 }, 'completed']
   ])
     assert.equal(runStatus(state), status);
+});
+
+test('journeys complete, and their step failures keep the category the step chose', () => {
+  assert.deepEqual(classifyVisit({ stage: Stage.JOURNEY, journey: true }), {
+    outcome: 'journey_completed',
+    category: null
+  });
+  // A journey with criteria reports the stronger evidence.
+  assert.deepEqual(
+    classifyVisit({ stage: Stage.CRITERIA, journey: true, criteria: [criterion('passed')] }),
+    { outcome: 'criteria_satisfied', category: null }
+  );
+  const timedOut = Object.assign(new Error('late'), { category: 'journey_step_timeout' });
+  assert.deepEqual(classifyVisit({ stage: Stage.JOURNEY, journey: true, failure: timedOut }), {
+    outcome: 'step_timeout',
+    category: 'journey_step_timeout'
+  });
+  const failed = Object.assign(new Error('missing'), { category: 'journey_step_error' });
+  assert.deepEqual(classifyVisit({ stage: Stage.JOURNEY, journey: true, failure: failed }), {
+    outcome: 'error',
+    category: 'journey_step_error'
+  });
+});
+
+test('a stop at the end of the duration is a planned outcome, not an interruption', () => {
+  const failure = new Error('aborted');
+  assert.deepEqual(
+    classifyVisit({ stage: Stage.JOURNEY, failure, aborted: true, durationLimit: true }),
+    { outcome: 'duration_limit', category: 'duration_limit' }
+  );
+  assert.deepEqual(classifyVisit({ stage: Stage.JOURNEY, failure, aborted: true }), {
+    outcome: 'interrupted',
+    category: 'interrupted'
+  });
+  // A failure that happened before the stop keeps its own category.
+  assert.deepEqual(
+    classifyVisit({ stage: Stage.NAVIGATION, failure: timeout(), durationLimit: true }),
+    { outcome: 'error', category: 'navigation_timeout' }
+  );
+});
+
+test('stop reasons put errors first, then the duration, then a signal', () => {
+  assert.equal(stopReason({ fatal: true, durationReached: true }), 'error');
+  assert.equal(stopReason({ durationReached: true }), 'duration_elapsed');
+  assert.equal(stopReason({ interrupted: true }), 'signal');
+  assert.equal(stopReason({}), 'iterations_completed');
+  assert.equal(StepOutcome.STOPPED, 'stopped');
+  assert.equal(StopReason.SIGNAL, 'signal');
 });

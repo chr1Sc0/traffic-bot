@@ -66,7 +66,8 @@ test(
       finished = true;
       return result;
     });
-    await Promise.resolve();
+    // The run writes its checkpoints and passes the schedule before it launches.
+    while (!release) await sleep(1);
     assert.equal(finished, false);
     release(f.browser);
     assertSummary(await running, { iterations: 1, succeeded: 2, failed: 0, interrupted: false });

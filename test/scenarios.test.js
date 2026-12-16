@@ -95,7 +95,7 @@ test('navigation-only entries record HTTP errors without claiming criteria succe
   assert.equal(report.visits[0].outcome, 'navigation_completed');
   assert.equal(report.summary.succeeded, 1);
   assert.equal(report.summary.criteriaSatisfied, 0);
-  assert.equal(report.schemaVersion, 2);
+  assert.equal(report.schemaVersion, 3);
   assert.equal(report.runtime.browserVersion, 'Chrome/test-version');
   assert.equal(report.runtime.toolVersion, require('../package.json').version);
   assert.equal(report.settings.sessionMode, 'shared');
