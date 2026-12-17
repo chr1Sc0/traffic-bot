@@ -312,6 +312,7 @@ The navigation wait is armed before the click, so a fast form submission is not
 missed. For an in-page update without a new document, leave out `waitForNavigation`
 and follow the click with a selector wait. Locator actions wait for a usable
 element. Steps that navigate get `navigationTimeoutMs` plus `networkIdleTimeoutMs`;
+a scroll gets `stepTimeoutMs` plus its planned pauses (`maxScrolls` × `delayMs`);
 other steps get `stepTimeoutMs`. A positive `timeoutMs` on a step overrides that
 deadline. A fixed wait uses its `ms` and does not accept `timeoutMs`. Every step can
 still be cancelled by a signal or by the duration limit.

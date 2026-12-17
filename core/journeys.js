@@ -20,14 +20,19 @@ const navigates = step => step.action === 'navigate' || step.waitForNavigation =
 
 /**
  * The whole step's deadline. Navigation includes the soft network-idle wait after load.
+ * A scroll gets its planned pauses on top of stepTimeoutMs, so a long page is not cut off.
  * A fixed wait declares its own length and has none.
  */
 function stepDeadline(step, config) {
   if (step.action === 'wait' && step.ms !== undefined) return null;
   if (step.timeoutMs !== undefined) return step.timeoutMs;
-  return navigates(step)
-    ? config.navigationTimeoutMs + config.networkIdleTimeoutMs
-    : config.stepTimeoutMs;
+  if (navigates(step)) return config.navigationTimeoutMs + config.networkIdleTimeoutMs;
+  if (step.action === 'scroll') {
+    const pauses =
+      (step.maxScrolls ?? config.scrollMaxSteps) * (step.delayMs ?? config.scrollPauseMs);
+    return config.stepTimeoutMs + pauses;
+  }
+  return config.stepTimeoutMs;
 }
 
 /** Performs one step. `onNavigation(response, ms)` records each awaited navigation. */

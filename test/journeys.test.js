@@ -28,7 +28,8 @@ function fixture({
   wait,
   launch,
   browserClose,
-  pageClose
+  pageClose,
+  evaluate
 } = {}) {
   const events = [];
   const pages = [];
@@ -77,7 +78,7 @@ function fixture({
     };
     page.evaluate = async () => {
       events.push('scroll');
-      return { atBottom: true, height: 100 };
+      return evaluate ? evaluate() : { atBottom: true, height: 100 };
     };
     page.close = async () => {
       events.push('page.close');
@@ -209,6 +210,24 @@ test('step deadlines bound a stalled input action and preserve cleanup', async (
     return true;
   });
   assert.equal(f.events.at(-1), 'browser.close');
+});
+
+test('a long scroll gets its planned pauses on top of the step timeout', async () => {
+  // 6 steps with 15 ms pauses take about 90 ms, far past the 20 ms step timeout.
+  let height = 0;
+  const f = fixture({
+    config: { stepTimeoutMs: 20 },
+    evaluate: () => ({ atBottom: false, height: (height += 1000) }),
+    urls: [
+      {
+        url: 'https://example.invalid/',
+        steps: [{ action: 'scroll', maxScrolls: 6, delayMs: 15 }]
+      }
+    ]
+  });
+  const report = await f.bot.run();
+  assert.equal(report.visits[0].steps[0].outcome, 'passed');
+  assert.deepEqual(report.visits[0].steps[0].scroll, { steps: 6, reachedEnd: false });
 });
 
 test('missing environment references fail before browser launch and are checked by validate mode', t => {
