@@ -276,6 +276,29 @@ test('page cleanup failure still closes the isolated context and stops even with
   assert.equal(f.pages.length, 1);
 });
 
+test('a page whose target is already gone is not a cleanup failure', async () => {
+  // Seen on a real site: the tab vanished during navigation, then closing it failed.
+  const f = fixture({
+    config: { sessionMode: 'isolated', continueOnError: true, iterations: 2 },
+    navigate: async page => {
+      page.isClosed = () => true;
+      throw new Error('Navigating frame was detached');
+    },
+    pageClose: async () => {
+      throw new Error('Protocol error (Target.closeTarget): No target with given id found');
+    }
+  });
+  // continueOnError keeps going because the failure is the visit's, not a fatal cleanup.
+  const report = await f.bot.run();
+  assert.equal(report.visits.length, 2);
+  for (const visit of report.visits) {
+    assert.equal(visit.error.category, 'navigation_error');
+    assert.ok(!visit.error.message.includes('cleanup'));
+  }
+  assert.equal(f.events.filter(event => event === 'context.close').length, 2);
+  assert.equal(f.events.at(-1), 'browser.close');
+});
+
 test('context cleanup failure is a fatal lifecycle error', async () => {
   const f = fixture({
     config: { sessionMode: 'isolated' },
