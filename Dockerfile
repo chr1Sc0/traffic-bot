@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 # Node 24.24.0 on Debian Bookworm; the multi-platform digest fixes the exact base.
-FROM node:24-bookworm-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8 AS base
+FROM node:26-bookworm-slim@sha256:4a5807762790d6e489c993634938788d597859e636be4c5219f4f3690119ba2f AS base
 ARG TARGETARCH
 ENV NODE_ENV=production \
     LANG=C.UTF-8 \
