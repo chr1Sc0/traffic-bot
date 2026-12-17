@@ -49,6 +49,9 @@ async function closeVisit({ page, context }, failure, timeoutMs, signal) {
     try {
       await closeResource(resource, label, timeoutMs);
     } catch (error) {
+      // A page whose target is already gone (the tab crashed or the site closed it) is
+      // closed; the visit's own error already says what went wrong.
+      if (resource === page && page.isClosed?.()) continue;
       if (!signal?.aborted) failure = new CleanupError(combineErrors(failure, error));
     }
   }
