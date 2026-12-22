@@ -32,7 +32,7 @@
   },
   "homepage": "https://github.com/chr1Sc0/traffic-bot#readme",
   "dependencies": {
-    "puppeteer": "26.2.0",
+    "puppeteer": "26.3.0",
     "puppeteer-extra": "3.3.6",
     "puppeteer-extra-plugin-stealth": "2.11.2"
   },
